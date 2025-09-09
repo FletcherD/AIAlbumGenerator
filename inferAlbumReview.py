@@ -50,7 +50,7 @@ def main():
                        help="Path to fine-tuned model")
     parser.add_argument("--album_description", type=str,
                        help="Album description to generate review for")
-    parser.add_argument("--max_length", type=int, default=200,
+    parser.add_argument("--max_length", type=int, default=500,
                        help="Maximum length of generated review")
     parser.add_argument("--temperature", type=float, default=0.8,
                        help="Temperature for generation (higher = more creative)")

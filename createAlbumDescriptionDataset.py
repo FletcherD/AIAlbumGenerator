@@ -129,7 +129,7 @@ def createAlbumDescriptionDataset():
                     continue
 
                 # Write album description dataset
-                trainingJson = {'text': releaseStr.strip() + '<|endoftext|>'}
+                trainingJson = {'text': "### " + releaseStr}
                 desc_file.write(json.dumps(trainingJson) + '\n')
                 processed_count += 1
 

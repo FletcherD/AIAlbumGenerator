@@ -50,14 +50,10 @@ class SampleGenerationCallback(TrainerCallback):
             # Unconditional generation prompts
             self.sample_prompts = [
                 "Artist:",
-                "Artist: The ",
-                "Artist: Miles Davis",
             ]
         elif task == "reviews":
             # Conditional generation prompts for reviews
             self.sample_prompts = [
-                "<|album|>Artist: The Beatles\nTitle: Abbey Road\nGenre: Rock\nYear: 1969<|review|>",
-                "<|album|>Artist: Miles Davis\nTitle: Kind of Blue\nGenre: Jazz\nYear: 1959<|review|>",
                 "<|album|>Artist: Radiohead\nTitle: OK Computer\nGenre: Alternative Rock\nYear: 1997<|review|>",
             ]
     
@@ -176,6 +172,15 @@ class ModelConfig:
         "mistral-7b-instruct": "mistralai/Mistral-7B-Instruct-v0.1"
     }
     
+    QWEN_MODELS = {
+        "qwen2.5-1.5b": "Qwen/Qwen2.5-1.5B",
+        "qwen2.5-3b": "Qwen/Qwen2.5-3B", 
+        "qwen2.5-7b": "Qwen/Qwen2.5-7B",
+        "qwen2.5-1.5b-instruct": "Qwen/Qwen2.5-1.5B-Instruct",
+        "qwen2.5-3b-instruct": "Qwen/Qwen2.5-3B-Instruct",
+        "qwen2.5-7b-instruct": "Qwen/Qwen2.5-7B-Instruct"
+    }
+    
     @classmethod
     def get_model_name(cls, model_key):
         """Get the actual model name from a key"""
@@ -183,6 +188,8 @@ class ModelConfig:
             return cls.GPT2_MODELS[model_key]
         elif model_key in cls.MISTRAL_MODELS:
             return cls.MISTRAL_MODELS[model_key]
+        elif model_key in cls.QWEN_MODELS:
+            return cls.QWEN_MODELS[model_key]
         else:
             raise ValueError(f"Unknown model: {model_key}")
     
@@ -192,9 +199,19 @@ class ModelConfig:
         return model_key in cls.MISTRAL_MODELS
     
     @classmethod
+    def is_qwen(cls, model_key):
+        """Check if model is a Qwen model"""
+        return model_key in cls.QWEN_MODELS
+    
+    @classmethod
     def is_gpt2(cls, model_key):
         """Check if model is a GPT-2 model"""
         return model_key in cls.GPT2_MODELS
+    
+    @classmethod
+    def needs_peft(cls, model_key):
+        """Check if model needs PEFT/LoRA (for larger models)"""
+        return cls.is_mistral(model_key) or cls.is_qwen(model_key)
 
 
 def load_dataset_descriptions(file_path):
@@ -220,10 +237,10 @@ def load_dataset_reviews(file_path):
     return data
 
 
-def tokenize_function(examples, tokenizer, max_length=512, model_type="gpt2"):
+def tokenize_function(examples, tokenizer, max_length=512, model_key="gpt2"):
     """Tokenize the dataset"""
-    if model_type.startswith("mistral"):
-        # For Mistral models
+    if ModelConfig.needs_peft(model_key):
+        # For PEFT models (Mistral, Qwen) - use padding for batch efficiency
         tokenized = tokenizer(
             examples["text"],
             truncation=True,
@@ -235,7 +252,7 @@ def tokenize_function(examples, tokenizer, max_length=512, model_type="gpt2"):
         tokenized["labels"] = tokenized["input_ids"][:]
         return tokenized
     else:
-        # For GPT-2 models
+        # For GPT-2 models - no padding during tokenization
         return tokenizer(
             examples["text"], 
             truncation=True, 
@@ -266,17 +283,25 @@ def setup_model_and_tokenizer(model_key, task):
         
         return model, tokenizer, None
         
-    elif ModelConfig.is_mistral(model_key):
+    elif ModelConfig.needs_peft(model_key):
         if not PEFT_AVAILABLE:
-            raise RuntimeError("PEFT is required for Mistral models but not available")
-            
-        # Mistral setup with QLoRA
-        bnb_config = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_compute_dtype=torch.float16,
-            bnb_4bit_use_double_quant=True,
-        )
+            raise RuntimeError(f"PEFT is required for {model_key} but not available")
+        
+        # Determine if we need quantization based on model size
+        needs_quantization = "7b" in model_key or "large" in model_key
+
+        if needs_quantization:
+            # Use QLoRA for larger models (7B+)
+            bnb_config = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=torch.float16,
+                bnb_4bit_use_double_quant=True,
+            )
+            quantization_config = bnb_config
+        else:
+            # No quantization for smaller models (1.5B, 3B)
+            quantization_config = None
         
         tokenizer = AutoTokenizer.from_pretrained(model_name)
         if tokenizer.pad_token is None:
@@ -284,18 +309,26 @@ def setup_model_and_tokenizer(model_key, task):
             
         model = AutoModelForCausalLM.from_pretrained(
             model_name,
-            quantization_config=bnb_config,
+            quantization_config=quantization_config,
             device_map="auto",
             trust_remote_code=True,
+            torch_dtype=torch.float16 if not needs_quantization else None,
         )
         
-        # LoRA configuration
+        # LoRA configuration - adjust for different model architectures
+        if ModelConfig.is_mistral(model_key):
+            target_modules = ["q_proj", "v_proj", "k_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+        elif ModelConfig.is_qwen(model_key):
+            target_modules = ["q_proj", "v_proj", "k_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+        else:
+            target_modules = ["q_proj", "v_proj", "k_proj", "o_proj"]  # Default
+        
         lora_config = LoraConfig(
             task_type=TaskType.CAUSAL_LM,
             r=16,
             lora_alpha=32,
             lora_dropout=0.1,
-            target_modules=["q_proj", "v_proj", "k_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+            target_modules=target_modules,
         )
         
         model = get_peft_model(model, lora_config)
@@ -345,9 +378,17 @@ def get_training_args(model_key, task, output_dir, args):
                 report_to="wandb" if args.wandb else None,
             )
             
-    elif ModelConfig.is_mistral(model_key):
-        batch_size = 2 if task == "descriptions" else 1
-        grad_accum = 8 if task == "descriptions" else 16
+    elif ModelConfig.needs_peft(model_key):
+        # Determine batch sizes based on model size and memory requirements
+        if "1.5b" in model_key:
+            batch_size = 2 if task == "descriptions" else 2
+            grad_accum = 4 if task == "descriptions" else 8
+        elif "3b" in model_key:
+            batch_size = 2 if task == "descriptions" else 1
+            grad_accum = 8 if task == "descriptions" else 16
+        else:  # 7B models
+            batch_size = 2 if task == "descriptions" else 1
+            grad_accum = 8 if task == "descriptions" else 16
         
         return TrainingArguments(
             output_dir=output_dir,
@@ -373,7 +414,7 @@ def main():
     
     # Model selection
     parser.add_argument("--model", type=str, required=True,
-                        choices=list(ModelConfig.GPT2_MODELS.keys()) + list(ModelConfig.MISTRAL_MODELS.keys()),
+                        choices=list(ModelConfig.GPT2_MODELS.keys()) + list(ModelConfig.MISTRAL_MODELS.keys()) + list(ModelConfig.QWEN_MODELS.keys()),
                         help="Model to use for training")
     
     # Task selection
@@ -390,7 +431,7 @@ def main():
                         help="Number of training epochs")
     parser.add_argument("--max-length", type=int, default=512,
                         help="Maximum sequence length")
-    parser.add_argument("--save-steps", type=int, default=100,
+    parser.add_argument("--save-steps", type=int, default=500,
                         help="Steps between checkpoint saves")
     
     # Output
@@ -460,7 +501,7 @@ def main():
     )
     
     # Data collator
-    if ModelConfig.is_mistral(args.model):
+    if ModelConfig.needs_peft(args.model):
         data_collator = DataCollatorForLanguageModeling(
             tokenizer=tokenizer,
             mlm=False,

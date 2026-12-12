@@ -1,5 +1,5 @@
 # secrets
-.env
+.env*
 cookies.txt
 
 # environments and tooling

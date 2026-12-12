@@ -12,7 +12,7 @@ SSH_TARGET="ssh -o BatchMode=yes -o ServerAliveInterval=30 -p $PORT $TARGET"
 
 IMAGE_DIR=$(ssh -o BatchMode=yes $SOURCE "cd $SOURCE_REPO && ~/.local/bin/uv run python -c 'from albumgen import config; print(config.RAW_IMAGE_DIR)'")
 ssh -o BatchMode=yes $SOURCE "cut -d'\"' -f4 $SOURCE_REPO/coverManifest.jsonl | shuf --random-source=<(yes)" > /tmp/push_covers_all.txt
-scp -q -o BatchMode=yes -P "$PORT" "$SOURCE:$SOURCE_REPO/coverManifest.jsonl" /tmp/push_covers_manifest.jsonl
+scp -q -o BatchMode=yes "$SOURCE:$SOURCE_REPO/coverManifest.jsonl" /tmp/push_covers_manifest.jsonl
 scp -q -o BatchMode=yes -P "$PORT" /tmp/push_covers_manifest.jsonl "$TARGET:/workspace/coverManifest.jsonl"
 $SSH_TARGET 'mkdir -p /workspace/covers'
 

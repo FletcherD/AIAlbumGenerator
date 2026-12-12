@@ -1,0 +1,26 @@
+Although the trend of "This person does not exist" is long over, I thought creating a bot to generate fake music albums, along with their artwork, would be a fun way to learn how to train AI models and hopefully amuse myself. I ended up with a pipeline that uses a fine-tuned GPT-2 model to generate text descriptions of albums, followed by a Stable Diffusion LoRA adapter to generate the artwork. I'll document here how I did it and what I learned.
+
+The first step was to scrape a ton of albums from Discogs. Their API is rate limited but with an account, still fast enough to scrape hundreds of thousands of releases in a rasonable amount of time. I fetched random release IDs and saved the JSON for each one in a SQLite database. The data includes a lot of information I probably won't use, but I figured it's not too huge and better to have it all in case I want to change my workflow - I can always parse out what I need later. I ended up with 379,612 releases when I decided to stop.
+
+I want to generate text descriptions of the album in a familiar way, with just the essential information - artist, title, year, genres, and tracklist. Something like:
+
+Artist: Cindy Lee
+Title: Diamond Jubilee
+Genre: Hypnagogic pop, Indie Rock, Psychedelic Rock
+Year: 2024
+    1: Diamond Jubilee
+    2: Glitz
+    3: Baby Blue
+    ...
+
+This is surprisingly hard. Discogs is extremely granular about how they describe releases, to their credit. Just as one example, there's no 'artist' property on an album, because albums can be released by more than one artist, or be 'featuring' another artist. Not only does each release have a list of artists, they include a field to describe the conjunction between each one; "Step by Step", "featuring", "Panda Bear" - as opposed to "with", "and" etc. Getting a single artist string, the kind most people would tag their files with, requires reconstructing it from this information.
+
+Once I had a function that could turn this structured data and all the edge cases into text, I created a dataset using all my scraped releases. I filtered out releases without high quality data including year and genre, then used langdetect to filter out any that aren't in English to help specify the domain. Finally I fine-tuned GPT-2. The model I got replicates the format of the album descriptions well and is generally pretty good, with some caveats. There's a truism about LLMs that's relevant here: people often say LLMs are effective at generating "correct-sounding" text. But the thing that sounds the most correct is usually the thing that IS correct! What I mean is, while I was getting a lot of plausible-sounding imaginary artist names, the model also really liked to spit out real artists and releases. It also LOVED to create releases like "Various - Rock & Roll Hits of the 60s". This could be expected from my training. I would certainly imagine "Various" is the artist with the most releases on Discogs, and by pure numbers, generic best-of albums are probably a large fraction of everything out there. Turning up the temperature of my model mitigates this and produces more create results, at the expense of not always adhering to my format. I'll get into how I deal with this later.
+
+The next step was to infer album artwork from a description of the album. Stable Diffusion 1.5 can already generate plausible, generic looking album covers, but I was curious about what sort of visual features a model might be able to infer beyond that from the most basic information about an album. We all know that there are aesthetics we're more likely to see in rap, metal, techno, etc. I was also hoping that on top of that the model might be able to use the artist, title, and track names to get a sort of vibe the artist is likely going for. LoRA is a way to inject trainable layers into a diffusion model and make it feasible to fine-tune on consumer hardware (I've been using my gaming PC for all of this). Since I wasn't training the full model I had to work with the natural language expected by SD somewhat, so I converted my album descriptions into a simple prompt - "{genre} album by {artist} titled '{title}' from {year}, tracks include {first 3 tracks}". I trained on 30000 album/artwork pairs from Discogs, about 24 hours.
+
+All that was left was to put the pieces together. My text model generates a description of a album, and I select only the best outputs. First I try to parse it to make sure it even adheres to the format I want: "Artist: ... Title: ...". Importantly, I use the Discogs API to check if the artist actually exists. If it does, I calculate a popularity score from Discogs's data, and allow it only if it's below a certain threshold. With the sheer volume of obscure artists out there, a lot of funny names have been used once or twice, so I want to allow them as long as it's not an obvious, existing artist people would recognize. Finally I use the structured data from parsing the output to create an image prompt in the same format as before - "{genre} album by {artist}..." - and infer artwork using my LoRA. I trim the image, format the description, and use the Twitter API to post it.
+
+The results are okay!
+
+https://x.com/postlyinterntnl

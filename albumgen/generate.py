@@ -55,13 +55,19 @@ def tweet_text(album):
 
 
 def trim_image(image_path):
-    """Crop away the uniform border the LoRA tends to draw around covers (ImageMagick)."""
-    subprocess.run(['convert', str(image_path), '-level', '0%,98%,1.0', '-fuzz', '45%', '-trim', '+repage',
-                    str(image_path)], check=True)
-    # Stable Diffusion occasionally returns a blank image, which trims down to a single pixel
-    width, height = Image.open(image_path).size
-    if min(width, height) < MIN_COVER_SIZE:
-        raise RuntimeError(f'Artwork is blank: {image_path} trimmed to {width}x{height}')
+    """Crop away the uniform border the LoRA tends to draw around covers (ImageMagick).
+
+    On a low-contrast cover the fuzzy trim matches the whole image and leaves nothing;
+    such a cover is kept untrimmed.
+    """
+    trimmed_path = image_path.with_suffix('.trimmed.png')
+    result = subprocess.run(['convert', str(image_path), '-level', '0%,98%,1.0', '-fuzz', '45%', '-trim', '+repage',
+                             str(trimmed_path)], capture_output=True, text=True)
+    if result.returncode == 0 and min(Image.open(trimmed_path).size) >= MIN_COVER_SIZE:
+        trimmed_path.replace(image_path)
+    else:
+        print(f'Keeping the cover untrimmed: {result.stderr.strip() or "trim left almost nothing"}')
+        trimmed_path.unlink(missing_ok=True)
 
 
 def main():

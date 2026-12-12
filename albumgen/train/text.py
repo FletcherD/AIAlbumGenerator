@@ -163,7 +163,7 @@ def training_arguments(model_key, task, output_dir, args):
         warmup_steps=100,
         save_steps=args.save_steps,
         save_strategy='steps',
-        report_to='wandb' if args.wandb else None,
+        report_to='wandb' if args.wandb else 'none',
     )
     if not uses_lora(model_key):
         return TrainingArguments(

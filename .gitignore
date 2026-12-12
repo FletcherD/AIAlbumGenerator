@@ -42,4 +42,5 @@ generated_images/
 cover_samples/
 logs/
 wandb/
+wandb-rented/
 archive/

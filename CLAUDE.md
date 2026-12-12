@@ -103,7 +103,7 @@ The bot renders with Stable Diffusion 1.5 plus the LoRA in `album-cover-lora/` (
 - It imports neither the database nor `.env`, so a rented machine needs only the repo, `uv sync`, the raw cover directory and the manifest: `--image-dir`, `--manifest`.
 - Start with `--max-train-steps 20`; it prints measured covers/s, peak GPU memory and the projected time per epoch. `--quantize --gradient-checkpointing --batch-size 1` is for small GPUs.
 - Measured speeds at 512px: RTX 5090 (32 GB) unquantized, batch 1, no gradient checkpointing: 4.2 covers/s, 27.6 GB peak, and batch 2 runs out of memory. With gradient checkpointing batch 4/8/16 give 2.8/2.5/2.3 covers/s, so larger batches buy nothing; use batch 1 with `--gradient-accumulation-steps 4`. RTX 3060 quantized: 0.36 covers/s.
-- Cover captions use the real genre for releases without styles (`none_without_styles=False`), unlike the description datasets. 10% of training steps drop the caption (`--caption-dropout`). Each checkpoint renders three sample covers of imaginary albums into `samples/`.
+- Cover captions use the real genre for releases without styles (`none_without_styles=False`), unlike the description datasets. A caption over 300 characters (`COVER_CAPTION_MAX_CHARS`) loses trailing styles until it fits; this affects about 60 of 112k covers and keeps peak training memory near 27.4 GB on a 32 GB card, where a 541-character caption reached 28.1 GB and, with allocator fragmentation, ran out of memory. Launch training with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`. 10% of training steps drop the caption (`--caption-dropout`). Each checkpoint renders three sample covers of imaginary albums into `samples/`.
 
 ### Training on a rented GPU (Vast.ai)
 

@@ -18,6 +18,7 @@ IMAGE_PROMPT = "{genre} album by {artist} titled '{title}' from {year}, tracks i
 # Z-Image renders text, so its caption quotes the two things printed on a cover and leaves out
 # the track names, which are not. IMAGE_PROMPT above is the format the SD 1.5 LoRA was trained on.
 COVER_CAPTION = 'Album cover of "{title}" by "{artist}". {genre}, {year}.'
+COVER_CAPTION_MAX_CHARS = 300
 
 GENRE_SUBSTITUTIONS = {'Folk, World, & Country': 'Folk / World / Country'}
 
@@ -71,7 +72,16 @@ def release_image_prompt(release):
 
 
 def cover_caption(artist, title, genre, year):
-    return COVER_CAPTION.format(artist=artist.strip(), title=title.strip(), genre=genre, year=year)
+    """Caption for the Z-Image cover model. genre is the comma separated genres-then-styles string.
+
+    Training memory grows with caption length, so trailing styles are dropped until the caption fits.
+    """
+    terms = genre.split(', ')
+    while True:
+        caption = COVER_CAPTION.format(artist=artist.strip(), title=title.strip(), genre=', '.join(terms), year=year)
+        if len(caption) <= COVER_CAPTION_MAX_CHARS or len(terms) == 1:
+            return caption
+        terms.pop()
 
 
 def release_cover_caption(release):

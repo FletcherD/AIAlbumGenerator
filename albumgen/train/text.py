@@ -168,7 +168,6 @@ def training_arguments(model_key, task, output_dir, args):
     if not uses_lora(model_key):
         return TrainingArguments(
             **common,
-            overwrite_output_dir=False,
             per_device_train_batch_size=8,
             gradient_accumulation_steps=2,
             logging_steps=100,
@@ -182,7 +181,6 @@ def training_arguments(model_key, task, output_dir, args):
         per_device_train_batch_size=batch_size,
         gradient_accumulation_steps=gradient_accumulation_steps,
         weight_decay=0.01,
-        logging_dir=f'{output_dir}/logs',
         logging_steps=50,
         dataloader_pin_memory=False,
         gradient_checkpointing=False,

@@ -6,6 +6,7 @@ from diffusers import DPMSolverMultistepScheduler, StableDiffusionPipeline
 
 from albumgen import config
 
+LORA_WEIGHTS_FILE = 'pytorch_lora_weights.safetensors'
 EXAMPLE_PROMPT = ("Disco, Funk, Synth-pop, Electro album by Daft Punk titled 'Random Access Memories' "
                   "from 2013, tracks include Get Lucky, Doin' It Right, Lose Yourself To Dance")
 
@@ -19,7 +20,7 @@ def generate_artwork(prompt, checkpoint=None):
     """Render prompt to a PIL image, using the latest LoRA checkpoint unless one is given."""
     pipe = StableDiffusionPipeline.from_pretrained(config.STABLE_DIFFUSION_BASE, torch_dtype=torch.float16)
     pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config)
-    pipe.unet.load_attn_procs(checkpoint or latest_checkpoint())
+    pipe.load_lora_weights(checkpoint or latest_checkpoint(), weight_name=LORA_WEIGHTS_FILE)
     pipe.to('cuda')
     return pipe(prompt, num_inference_steps=25, guidance_scale=7.5,
                 cross_attention_kwargs={'scale': 1.0}).images[0]

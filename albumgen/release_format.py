@@ -96,6 +96,20 @@ def parse_description(text):
     return album
 
 
+def album_keys(release):
+    """Keys shared by the pressings of one album: its artist and title, and its Discogs master if it has one.
+
+    Two releases with any key in common are treated as the same album.
+    """
+    keys = []
+    artist, title = normalize_for_matching(artist_str(release)), normalize_for_matching(release.get('title'))
+    if artist and title:
+        keys.append((artist, title))
+    if release.get('master_id'):
+        keys.append(release['master_id'])
+    return keys
+
+
 def normalize_for_matching(text):
     """Reduce an artist or title to a key for matching albums across datasets."""
     if not text:

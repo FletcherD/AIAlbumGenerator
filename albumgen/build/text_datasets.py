@@ -15,7 +15,13 @@ from langdetect.lang_detect_exception import LangDetectException
 from tqdm import tqdm
 
 from albumgen import config, discogs_db, mard
-from albumgen.release_format import DESCRIPTION_PREFIX, artist_str, description_str, normalize_for_matching
+from albumgen.release_format import (
+    DESCRIPTION_PREFIX,
+    album_keys,
+    artist_str,
+    description_str,
+    normalize_for_matching,
+)
 
 # langdetect samples randomly unless seeded; seeding makes dataset builds reproducible
 langdetect.DetectorFactory.seed = 0
@@ -58,7 +64,7 @@ REVIEW_SOURCES = {'pitchfork': pitchfork_reviews, 'mard': mard_reviews}
 
 
 def describe_release(id_and_release):
-    """Worker: (id, release) -> (id, artist, title, description, is_english), or (id, error string).
+    """Worker: (id, release) -> (id, artist, title, description, is_english, album keys), or (id, error string).
 
     Language detection is what takes the time, so it runs here in the worker processes.
     """
@@ -69,7 +75,7 @@ def describe_release(id_and_release):
             is_english = langdetect.detect(description) == 'en'
         except LangDetectException:
             is_english = False
-        return release_id, str(artist_str(release)), str(release['title']), description, is_english
+        return release_id, str(artist_str(release)), str(release['title']), description, is_english, album_keys(release)
     except Exception as e:
         # Scraped release JSON is irregular; a release that lacks an expected field is skipped
         return release_id, f'{type(e).__name__}: {e}'
@@ -89,13 +95,12 @@ def build(reviews, description_output, review_output, limit=None, processes=None
                 tqdm.write(f'Skipping release {release_id}: {result[0]}')
                 stats['malformed'] += 1
                 continue
-            artist, title, description, is_english = result
+            artist, title, description, is_english, keys = result
 
-            key = (artist.lower().strip(), title.lower().strip())
-            if key in seen_albums:
+            if any(key in seen_albums for key in keys):
                 stats['duplicates'] += 1
                 continue
-            seen_albums.add(key)
+            seen_albums.update(keys)
             if not is_english:
                 stats['not English'] += 1
                 continue

@@ -18,11 +18,7 @@ from pathlib import Path
 
 import torch
 from diffusers import (
-    AutoencoderKL,
-    BitsAndBytesConfig,
-    FlowMatchEulerDiscreteScheduler,
     ZImagePipeline,
-    ZImageTransformer2DModel,
 )
 from diffusers.optimization import get_scheduler
 from diffusers.training_utils import (
@@ -37,10 +33,8 @@ from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 from torchvision.transforms import functional as TF
 from tqdm import tqdm
-from transformers import BitsAndBytesConfig as TextEncoderBitsAndBytesConfig
-from transformers import Qwen2Tokenizer, Qwen3Model
 
-from albumgen import config
+from albumgen import config, zimage
 from albumgen.artwork import EXAMPLE_PROMPT
 
 LORA_TARGET_MODULES = ['to_k', 'to_q', 'to_v', 'to_out.0']
@@ -72,41 +66,25 @@ def collate(examples):
             'texts': [example['text'] for example in examples]}
 
 
-def load_models(args, device, dtype):
-    """Scheduler, VAE, LoRA-wrapped transformer and a text-encoding pipeline, all frozen but the LoRA."""
-    scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(args.base_model, subfolder='scheduler')
-    vae = AutoencoderKL.from_pretrained(args.base_model, subfolder='vae').to(device, dtype)
-    tokenizer = Qwen2Tokenizer.from_pretrained(args.base_model, subfolder='tokenizer')
-
+def load_models(args):
+    """Scheduler for training noise, and a pipeline whose transformer carries the trainable LoRA."""
+    pipeline = zimage.load_pipeline(args.base_model, args.quantize)
+    transformer = pipeline.transformer
     if args.quantize:
-        quantization = dict(load_in_4bit=True, bnb_4bit_quant_type='nf4', bnb_4bit_compute_dtype=dtype)
-        transformer = ZImageTransformer2DModel.from_pretrained(
-            args.base_model, subfolder='transformer', quantization_config=BitsAndBytesConfig(**quantization),
-            torch_dtype=dtype)
-        transformer = prepare_model_for_kbit_training(transformer, use_gradient_checkpointing=False)
-        text_encoder = Qwen3Model.from_pretrained(
-            args.base_model, subfolder='text_encoder',
-            quantization_config=TextEncoderBitsAndBytesConfig(**quantization))
-    else:
-        transformer = ZImageTransformer2DModel.from_pretrained(
-            args.base_model, subfolder='transformer', torch_dtype=dtype).to(device)
-        text_encoder = Qwen3Model.from_pretrained(args.base_model, subfolder='text_encoder', dtype=dtype).to(device)
-
-    for model in (vae, transformer, text_encoder):
+        transformer = pipeline.transformer = prepare_model_for_kbit_training(transformer,
+                                                                            use_gradient_checkpointing=False)
+    for model in (pipeline.vae, transformer, pipeline.text_encoder):
         model.requires_grad_(False)
     if args.gradient_checkpointing:
         transformer.enable_gradient_checkpointing()
     transformer.add_adapter(LoraConfig(r=args.rank, lora_alpha=args.lora_alpha, init_lora_weights='gaussian',
                                        target_modules=LORA_TARGET_MODULES))
-
-    pipeline = ZImagePipeline(scheduler=copy.deepcopy(scheduler), vae=vae, text_encoder=text_encoder,
-                              tokenizer=tokenizer, transformer=transformer)
-    pipeline.set_progress_bar_config(disable=True)
-    return scheduler, vae, transformer, pipeline
+    return copy.deepcopy(pipeline.scheduler), pipeline
 
 
-def training_loss(batch, scheduler, vae, transformer, pipeline, args, device):
+def training_loss(batch, scheduler, pipeline, args, device):
     """Flow matching loss for one batch, as in diffusers' Z-Image LoRA example."""
+    vae, transformer = pipeline.vae, pipeline.transformer
     with torch.no_grad():
         prompt_embeds, _ = pipeline.encode_prompt(prompt=batch['texts'], device=device,
                                                   do_classifier_free_guidance=False,
@@ -157,13 +135,10 @@ def load_checkpoint(checkpoint_dir, transformer, optimizer, lr_scheduler):
     return state['step']
 
 
-def save_sample(pipeline, transformer, args, device, path):
-    transformer.eval()
-    with torch.no_grad(), torch.autocast(device.type, dtype=torch.bfloat16):
-        image = pipeline(prompt=args.sample_prompt, height=args.resolution, width=args.resolution,
-                         num_inference_steps=args.sample_steps, guidance_scale=4.0,
-                         generator=torch.Generator(device).manual_seed(0)).images[0]
-    transformer.train()
+def save_sample(pipeline, args, path):
+    pipeline.transformer.eval()
+    image = zimage.render(pipeline, args.sample_prompt, args.resolution, args.sample_steps)
+    pipeline.transformer.train()
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(path)
 
@@ -201,7 +176,7 @@ def main():
     torch.manual_seed(args.seed)
     torch.backends.cuda.matmul.allow_tf32 = True
     device = torch.device('cuda')
-    dtype = torch.bfloat16
+    dtype = zimage.DTYPE
 
     dataset = CoverDataset(args.manifest, args.image_dir, args.resolution)
     dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True, drop_last=True, collate_fn=collate,
@@ -213,7 +188,8 @@ def main():
     print(f'{len(dataset)} covers, {covers_per_step} per step, {steps_per_epoch} steps per epoch, '
           f'training {total_steps} steps')
 
-    scheduler, vae, transformer, pipeline = load_models(args, device, dtype)
+    scheduler, pipeline = load_models(args)
+    transformer = pipeline.transformer
     lora_parameters = [parameter for parameter in transformer.parameters() if parameter.requires_grad]
     print(f'{sum(parameter.numel() for parameter in lora_parameters) / 1e6:.1f}M trainable LoRA parameters')
     optimizer = torch.optim.AdamW(lora_parameters, lr=args.learning_rate, weight_decay=1e-4)
@@ -234,7 +210,7 @@ def main():
         step_started = time.time()
         for _ in range(args.gradient_accumulation_steps):
             with torch.autocast(device.type, dtype=dtype):
-                loss = training_loss(next(batches), scheduler, vae, transformer, pipeline, args, device)
+                loss = training_loss(next(batches), scheduler, pipeline, args, device)
             (loss / args.gradient_accumulation_steps).backward()
         torch.nn.utils.clip_grad_norm_(lora_parameters, 1.0)
         optimizer.step()
@@ -255,7 +231,7 @@ def main():
         if step % args.checkpointing_steps == 0 or step == total_steps:
             checkpoint_dir = save_checkpoint(args.output_dir, step, transformer, optimizer, lr_scheduler,
                                              args.checkpoints_total_limit)
-            save_sample(pipeline, transformer, args, device, args.output_dir / 'samples' / f'step-{step}.png')
+            save_sample(pipeline, args, args.output_dir / 'samples' / f'step-{step}.png')
             tqdm.write(f'Saved {checkpoint_dir} and a sample')
     progress.close()
 

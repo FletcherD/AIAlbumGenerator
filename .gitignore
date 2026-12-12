@@ -39,7 +39,7 @@ qwen*/
 
 # run outputs
 generated_images/
-LoRATest.png
+cover_samples/
 logs/
 wandb/
 archive/

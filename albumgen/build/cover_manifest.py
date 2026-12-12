@@ -14,7 +14,7 @@ from PIL import Image
 from tqdm import tqdm
 
 from albumgen import config, discogs_db
-from albumgen.release_format import release_image_prompt
+from albumgen.release_format import album_keys, release_image_prompt
 
 
 def image_size(filename):
@@ -39,7 +39,8 @@ def main():
 
     filenames = sorted(name for name in os.listdir(config.RAW_IMAGE_DIR) if name.lower().endswith('.jpg'))
     stats = {'raw images': len(filenames), 'unreadable': 0, 'too small': 0, 'not square': 0,
-             'no usable release data': 0, 'kept': 0}
+             'no usable release data': 0, 'another pressing of a kept album': 0, 'kept': 0}
+    seen_albums = set()
 
     with open(args.output, 'w', encoding='utf-8') as manifest, Pool(args.processes) as pool:
         for filename, width, height in tqdm(pool.imap(image_size, filenames, chunksize=256),
@@ -56,9 +57,14 @@ def main():
                     if 'genres' not in release or release['year'] == 0:
                         raise KeyError('genres or year')
                     text = release_image_prompt(release)
+                    keys = album_keys(release)
                 except (KeyError, TypeError):
                     stats['no usable release data'] += 1
                     continue
+                if any(key in seen_albums for key in keys):
+                    stats['another pressing of a kept album'] += 1
+                    continue
+                seen_albums.update(keys)
                 manifest.write(json.dumps({'file_name': filename, 'width': width, 'height': height, 'text': text},
                                           ensure_ascii=False) + '\n')
                 stats['kept'] += 1

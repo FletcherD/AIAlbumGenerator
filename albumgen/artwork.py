@@ -18,7 +18,7 @@ def latest_checkpoint():
 
 def generate_artwork(prompt, checkpoint=None):
     """Render prompt to a PIL image, using the latest LoRA checkpoint unless one is given."""
-    pipe = StableDiffusionPipeline.from_pretrained(config.STABLE_DIFFUSION_BASE, torch_dtype=torch.float16)
+    pipe = StableDiffusionPipeline.from_pretrained(config.STABLE_DIFFUSION_BASE, dtype=torch.float16)
     pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config)
     pipe.load_lora_weights(checkpoint or latest_checkpoint(), weight_name=LORA_WEIGHTS_FILE)
     pipe.to('cuda')

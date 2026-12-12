@@ -124,7 +124,7 @@ def setup_model_and_tokenizer(model_key, task):
         quantization_config=quantization_config() if quantized else None,
         device_map='auto',
         trust_remote_code=True,
-        torch_dtype=None if quantized else torch.float16,
+        dtype=None if quantized else torch.float16,
     )
     model = get_peft_model(model, LoraConfig(
         task_type=TaskType.CAUSAL_LM,

@@ -87,7 +87,7 @@ class SampleGenerationCallback(TrainerCallback):
         model.train()
 
         generated = self.tokenizer.decode(output[0], skip_special_tokens=False).split(self.tokenizer.eos_token)[0]
-        print(f"\n{'=' * 60}\nGENERATED SAMPLE AT STEP {state.global_step}\n{'=' * 60}\n{generated}\n{'=' * 60}\n")
+        print(f"\n{'=' * 60}\nGENERATED SAMPLE AT STEP {state.global_step}\n{'=' * 60}\n{generated}\n{'=' * 60}\n", flush=True)
         if wandb.run is not None:
             wandb.log({'step': state.global_step, 'sample_prompt': self.prompt, 'sample_generated': generated})
 

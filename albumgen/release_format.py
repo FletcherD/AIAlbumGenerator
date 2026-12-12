@@ -17,7 +17,7 @@ IMAGE_PROMPT = "{genre} album by {artist} titled '{title}' from {year}, tracks i
 
 # Z-Image renders text, so its caption quotes the two things printed on a cover and leaves out
 # the track names, which are not. IMAGE_PROMPT above is the format the SD 1.5 LoRA was trained on.
-COVER_CAPTION = 'Album cover of "{title}" by "{artist}", a {genre} release from {year}.'
+COVER_CAPTION = 'Album cover of "{title}" by "{artist}". {genre}, {year}.'
 
 GENRE_SUBSTITUTIONS = {'Folk, World, & Country': 'Folk / World / Country'}
 

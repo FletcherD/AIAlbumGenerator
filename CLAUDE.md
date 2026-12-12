@@ -67,6 +67,7 @@ albumgen/
     image_captions.py   write metadata.csv (file_name,text) for LoRA training
     cover_manifest.py   index the raw covers usable for Z-Image training (size, shape, caption) as JSONL
     token_lengths.py    token length stats of the datasets, for choosing --max-length
+    dataset_stats.py    distribution of genres, decades, formats, artists and re-pressings (--manifest for the cover set)
   train/
     text.py             fine-tune GPT-2 (full) or Mistral/Qwen (LoRA) on descriptions or reviews
     artwork_zimage.py   train a cover LoRA on Z-Image from the raw covers, streaming (for a rented 24 GB+ GPU)

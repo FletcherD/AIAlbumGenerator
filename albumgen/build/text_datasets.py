@@ -17,6 +17,9 @@ from tqdm import tqdm
 from albumgen import config, discogs_db, mard
 from albumgen.release_format import DESCRIPTION_PREFIX, artist_str, description_str, normalize_for_matching
 
+# langdetect samples randomly unless seeded; seeding makes dataset builds reproducible
+langdetect.DetectorFactory.seed = 0
+
 
 def album_key(artist, title):
     return normalize_for_matching(artist), normalize_for_matching(title)

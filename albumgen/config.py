@@ -19,7 +19,10 @@ DESCRIPTION_DATASET = ROOT / 'albumDescriptionDataset.jsonl'
 REVIEW_DATASET = ROOT / 'albumReviewDataset.jsonl'
 
 # Models
-DESCRIPTION_MODEL = ROOT / 'mistral-descriptions-finetune-old' / 'checkpoint-3750'
+DESCRIPTION_MODEL = ROOT / 'finetuned'
+# Text after the EOS token that starts a description. The 2023 GPT-2 model in finetuned/ needs
+# '\nArtist:'. Models trained on the "### "-prefixed datasets need ''.
+DESCRIPTION_PROMPT = '\nArtist:'
 ARTWORK_LORA_DIR = ROOT / 'album-cover-lora'
 STABLE_DIFFUSION_BASE = 'runwayml/stable-diffusion-v1-5'
 

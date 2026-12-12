@@ -14,6 +14,8 @@ def main():
                                      formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument('--model-path', default=config.DESCRIPTION_MODEL,
                         help='A full model or a LoRA adapter directory')
+    parser.add_argument('--prompt', default=config.DESCRIPTION_PROMPT,
+                        help='Text after EOS that starts a description; depends on the model, see albumgen/config.py')
     parser.add_argument('--temperature', type=float, default=1.0, help='Sampling temperature')
     parser.add_argument('--count', type=int, default=10, help='Number of descriptions to sample')
     args = parser.parse_args()
@@ -22,7 +24,7 @@ def main():
     transformers.set_seed(int(time.time()))
 
     for _ in range(args.count):
-        description = generate_description(model, tokenizer, temperature=args.temperature)
+        description = generate_description(model, tokenizer, args.prompt, temperature=args.temperature)
         print(description)
         try:
             album = parse_description(description)

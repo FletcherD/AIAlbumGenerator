@@ -62,10 +62,11 @@ def _sample(model, tokenizer, prompt, **generate_kwargs):
     return outputs[:, inputs['input_ids'].shape[1]:]
 
 
-def generate_description(model, tokenizer, temperature=1.0):
-    """Sample one album description. Descriptions are unconditional, so the prompt is just EOS."""
-    output = _sample(model, tokenizer, tokenizer.eos_token, max_length=200, temperature=temperature)
-    return tokenizer.decode(output[0], skip_special_tokens=True)
+def generate_description(model, tokenizer, prompt, temperature=1.0, max_new_tokens=256):
+    """Sample one album description. prompt is the text after EOS that starts it (see config.DESCRIPTION_PROMPT)."""
+    output = _sample(model, tokenizer, tokenizer.eos_token + prompt, max_new_tokens=max_new_tokens,
+                     temperature=temperature)
+    return prompt + tokenizer.decode(output[0], skip_special_tokens=True)
 
 
 def generate_reviews(model, tokenizer, album_description, max_new_tokens=500, temperature=0.8, num_samples=1):

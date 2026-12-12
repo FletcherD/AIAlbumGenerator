@@ -28,10 +28,10 @@ def is_usable(album, description, max_artist_popularity):
     return popularity <= max_artist_popularity
 
 
-def generate_album(model, tokenizer, temperature, max_artist_popularity):
+def generate_album(model, tokenizer, prompt, temperature, max_artist_popularity):
     """Sample descriptions until one parses and passes the checks. Returns the parsed album."""
     while True:
-        description = generate_description(model, tokenizer, temperature=temperature)
+        description = generate_description(model, tokenizer, prompt, temperature=temperature)
         try:
             album = parse_description(description)
         except ValueError:
@@ -63,6 +63,8 @@ def main():
                                      formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument('--description-model', default=config.DESCRIPTION_MODEL,
                         help='Fine-tuned description model: a full model or a LoRA adapter directory')
+    parser.add_argument('--description-prompt', default=config.DESCRIPTION_PROMPT,
+                        help='Text after EOS that starts a description; depends on the model, see albumgen/config.py')
     parser.add_argument('--temperature', type=float, default=1.3, help='Sampling temperature for the description')
     parser.add_argument('--max-artist-popularity', type=int, default=1000,
                         help='Reject artists whose releases are owned by more Discogs users than this')
@@ -73,7 +75,7 @@ def main():
     transformers.set_seed(timestamp)
 
     model, tokenizer = load_model(args.description_model)
-    album = generate_album(model, tokenizer, args.temperature, args.max_artist_popularity)
+    album = generate_album(model, tokenizer, args.description_prompt, args.temperature, args.max_artist_popularity)
     # Make room on the GPU for Stable Diffusion
     del model
     gc.collect()

@@ -4,7 +4,10 @@ Every unique English-language album becomes a line of the description dataset. A
 also appear in the chosen review source become one line per review in the review dataset.
 """
 import argparse
+import itertools
 import json
+import os
+from multiprocessing import Pool
 
 import langdetect
 import pandas as pd
@@ -51,43 +54,57 @@ def mard_reviews():
 REVIEW_SOURCES = {'pitchfork': pitchfork_reviews, 'mard': mard_reviews}
 
 
-def build(reviews, description_output, review_output, limit=None):
+def describe_release(id_and_release):
+    """Worker: (id, release) -> (id, artist, title, description, is_english), or (id, error string).
+
+    Language detection is what takes the time, so it runs here in the worker processes.
+    """
+    release_id, release = id_and_release
+    try:
+        description = description_str(release)
+        try:
+            is_english = langdetect.detect(description) == 'en'
+        except LangDetectException:
+            is_english = False
+        return release_id, str(artist_str(release)), str(release['title']), description, is_english
+    except Exception as e:
+        # Scraped release JSON is irregular; a release that lacks an expected field is skipped
+        return release_id, f'{type(e).__name__}: {e}'
+
+
+def build(reviews, description_output, review_output, limit=None, processes=None):
     seen_albums = set()
-    stats = {'albums': 0, 'duplicates': 0, 'albums with reviews': 0, 'reviews': 0}
+    stats = {'albums': 0, 'duplicates': 0, 'not English': 0, 'malformed': 0, 'albums with reviews': 0, 'reviews': 0}
     total = discogs_db.count_releases() if limit is None else limit
+    releases = itertools.islice(discogs_db.iter_releases(), limit)
 
-    with open(description_output, 'w') as description_file, open(review_output, 'w') as review_file:
-        for n, (release_id, release) in enumerate(tqdm(discogs_db.iter_releases(), total=total,
-                                                       desc='Processing releases')):
-            if n == limit:
-                break
-            try:
-                artist = str(artist_str(release))
-                title = str(release['title'])
-                key = (artist.lower().strip(), title.lower().strip())
-                if key in seen_albums:
-                    stats['duplicates'] += 1
-                    continue
-                seen_albums.add(key)
+    with open(description_output, 'w') as description_file, open(review_output, 'w') as review_file, \
+            Pool(processes) as pool:
+        for release_id, *result in tqdm(pool.imap(describe_release, releases, chunksize=256), total=total,
+                                        desc='Processing releases'):
+            if len(result) == 1:
+                tqdm.write(f'Skipping release {release_id}: {result[0]}')
+                stats['malformed'] += 1
+                continue
+            artist, title, description, is_english = result
 
-                description = description_str(release)
-                try:
-                    if langdetect.detect(description) != 'en':
-                        continue
-                except LangDetectException:
-                    continue
+            key = (artist.lower().strip(), title.lower().strip())
+            if key in seen_albums:
+                stats['duplicates'] += 1
+                continue
+            seen_albums.add(key)
+            if not is_english:
+                stats['not English'] += 1
+                continue
 
-                description_file.write(json.dumps({'text': DESCRIPTION_PREFIX + description}) + '\n')
-                stats['albums'] += 1
+            description_file.write(json.dumps({'text': DESCRIPTION_PREFIX + description}) + '\n')
+            stats['albums'] += 1
 
-                album_reviews = reviews.get(album_key(artist, title), [])
-                for review in album_reviews:
-                    review_file.write(json.dumps({'input': description.strip(), **review}) + '\n')
-                stats['reviews'] += len(album_reviews)
-                stats['albums with reviews'] += bool(album_reviews)
-            except Exception as e:
-                # Scraped release JSON is irregular; skip a release that lacks an expected field
-                tqdm.write(f'Skipping release {release_id}: {type(e).__name__}: {e}')
+            album_reviews = reviews.get(album_key(artist, title), [])
+            for review in album_reviews:
+                review_file.write(json.dumps({'input': description.strip(), **review}) + '\n')
+            stats['reviews'] += len(album_reviews)
+            stats['albums with reviews'] += bool(album_reviews)
 
     for name, value in stats.items():
         print(f'{value:>8} {name}')
@@ -101,11 +118,12 @@ def main():
     parser.add_argument('--description-output', default=config.DESCRIPTION_DATASET, help='Description dataset to write')
     parser.add_argument('--review-output', default=config.REVIEW_DATASET, help='Review dataset to write')
     parser.add_argument('--limit', type=int, help='Only read this many releases (for a quick trial run)')
+    parser.add_argument('--processes', type=int, default=os.cpu_count(), help='Number of worker processes')
     args = parser.parse_args()
 
     reviews = REVIEW_SOURCES[args.reviews]()
     print(f'{len(reviews)} reviewed albums in {args.reviews}')
-    build(reviews, args.description_output, args.review_output, args.limit)
+    build(reviews, args.description_output, args.review_output, args.limit, args.processes)
 
 
 if __name__ == '__main__':

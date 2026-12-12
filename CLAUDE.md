@@ -88,7 +88,9 @@ Defined in `release_format.py`. Album description, one JSONL record per album in
 
 Review record in `albumReviewDataset*.jsonl`: `{"input": "Artist: ...\nTitle: ...\nGenre: ...\nYear: ...", "output": "<review text>"}`; training wraps it as `<|album|>{input}<|review|>{output}<|endoftext|>`.
 
-Image prompt (LoRA training captions and inference): `{genre} album by {artist} titled '{title}' from {year}, tracks include {first 3 tracks}`.
+Image prompt for the SD 1.5 LoRA (training captions and inference): `{genre} album by {artist} titled '{title}' from {year}, tracks include {first 3 tracks}`.
+
+Cover caption for Z-Image (`cover_caption`): `Album cover of "{title}" by "{artist}". {genre}, {year}.` Z-Image renders text, so the two names printed on a cover are quoted and track names are left out. Generation with a Z-Image LoRA must use this format.
 
 ## Artwork models
 
@@ -101,7 +103,7 @@ The bot renders with Stable Diffusion 1.5 plus the LoRA in `album-cover-lora/` (
 - It imports neither the database nor `.env`, so a rented machine needs only the repo, `uv sync`, the raw cover directory and the manifest: `--image-dir`, `--manifest`.
 - Start with `--max-train-steps 20`; it prints measured covers/s, peak GPU memory and the projected time per epoch. `--quantize --gradient-checkpointing --batch-size 1` is for small GPUs.
 - Measured speeds at 512px: RTX 5090 (32 GB) unquantized, batch 1, no gradient checkpointing: 4.2 covers/s, 27.6 GB peak, and batch 2 runs out of memory. With gradient checkpointing batch 4/8/16 give 2.8/2.5/2.3 covers/s, so larger batches buy nothing; use batch 1 with `--gradient-accumulation-steps 4`. RTX 3060 quantized: 0.36 covers/s.
-- Cover captions use the real genre for releases without styles (`none_without_styles=False`), unlike the description datasets.
+- Cover captions use the real genre for releases without styles (`none_without_styles=False`), unlike the description datasets. 10% of training steps drop the caption (`--caption-dropout`). Each checkpoint renders three sample covers of imaginary albums into `samples/`.
 
 ### Training on a rented GPU (Vast.ai)
 

@@ -7,12 +7,14 @@ import time
 import langdetect
 import torch
 import transformers
+from PIL import Image
 
 from albumgen import artwork, config, discogs_api, twitter
 from albumgen.release_format import image_prompt, parse_description
 from albumgen.text_model import generate_description, load_model
 
 TWEET_MAX_LENGTH = 280
+MIN_COVER_SIZE = 256
 
 
 def is_usable(album, description, max_artist_popularity):
@@ -56,6 +58,10 @@ def trim_image(image_path):
     """Crop away the uniform border the LoRA tends to draw around covers (ImageMagick)."""
     subprocess.run(['convert', str(image_path), '-level', '0%,98%,1.0', '-fuzz', '45%', '-trim', '+repage',
                     str(image_path)], check=True)
+    # Stable Diffusion occasionally returns a blank image, which trims down to a single pixel
+    width, height = Image.open(image_path).size
+    if min(width, height) < MIN_COVER_SIZE:
+        raise RuntimeError(f'Artwork is blank: {image_path} trimmed to {width}x{height}')
 
 
 def main():

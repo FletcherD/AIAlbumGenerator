@@ -15,6 +15,10 @@ DESCRIPTION_PREFIX = '### '
 
 IMAGE_PROMPT = "{genre} album by {artist} titled '{title}' from {year}, tracks include {first_tracks}"
 
+# Z-Image renders text, so its caption quotes the two things printed on a cover and leaves out
+# the track names, which are not. IMAGE_PROMPT above is the format the SD 1.5 LoRA was trained on.
+COVER_CAPTION = 'Album cover of "{title}" by "{artist}", a {genre} release from {year}.'
+
 GENRE_SUBSTITUTIONS = {'Folk, World, & Country': 'Folk / World / Country'}
 
 
@@ -61,9 +65,18 @@ def image_prompt(artist, title, genre, year, track_titles):
                                first_tracks=', '.join(track_titles[:3]))
 
 
-def release_image_prompt(release, none_without_styles=True):
-    return image_prompt(artist_str(release), release['title'], genre_str(release, none_without_styles), release['year'],
+def release_image_prompt(release):
+    return image_prompt(artist_str(release), release['title'], genre_str(release), release['year'],
                         [track['title'] for track in release['tracklist']])
+
+
+def cover_caption(artist, title, genre, year):
+    return COVER_CAPTION.format(artist=artist.strip(), title=title.strip(), genre=genre, year=year)
+
+
+def release_cover_caption(release):
+    return cover_caption(artist_str(release), release['title'], genre_str(release, none_without_styles=False),
+                         release['year'])
 
 
 def parse_description(text):

@@ -13,6 +13,7 @@ import argparse
 import copy
 import json
 import os
+import random
 import shutil
 import time
 from pathlib import Path
@@ -36,9 +37,15 @@ from torchvision.transforms import functional as TF
 from tqdm import tqdm
 
 from albumgen import config, zimage
-from albumgen.artwork import EXAMPLE_PROMPT
+from albumgen.release_format import cover_caption
 
 LORA_TARGET_MODULES = ['to_k', 'to_q', 'to_v', 'to_out.0']
+# Imaginary albums, as the bot would ask for them
+SAMPLE_PROMPTS = [
+    cover_caption('Pachino Veloso', 'Vampiro', 'Latin, Boogaloo, Merengue', 1972),
+    cover_caption('The Jellied Devils', 'What Ever You Want', 'Rock, Indie Rock, Alternative Rock', 2012),
+    cover_caption('Rydz', 'Night Shift', 'Electronic, House, Techno', 1999),
+]
 TRAINING_STATE_FILE = 'training_state.pt'
 
 
@@ -92,7 +99,9 @@ def training_loss(batch, scheduler, pipeline, args, device):
     """Flow matching loss for one batch, as in diffusers' Z-Image LoRA example."""
     vae, transformer = pipeline.vae, pipeline.transformer
     with torch.no_grad():
-        prompt_embeds, _ = pipeline.encode_prompt(prompt=batch['texts'], device=device,
+        # Training some steps without a caption keeps the unconditioned prediction that guidance relies on
+        texts = ['' if random.random() < args.caption_dropout else text for text in batch['texts']]
+        prompt_embeds, _ = pipeline.encode_prompt(prompt=texts, device=device,
                                                   do_classifier_free_guidance=False,
                                                   max_sequence_length=args.max_sequence_length)
         pixel_values = batch['pixel_values'].to(device, vae.dtype, non_blocking=True)
@@ -141,12 +150,13 @@ def load_checkpoint(checkpoint_dir, transformer, optimizer, lr_scheduler):
     return state['step']
 
 
-def save_sample(pipeline, args, path):
+def save_samples(pipeline, args, sample_dir, step):
     pipeline.transformer.eval()
-    image = zimage.render(pipeline, args.sample_prompt, args.resolution, args.sample_steps)
+    sample_dir.mkdir(parents=True, exist_ok=True)
+    for number, prompt in enumerate(args.sample_prompt or SAMPLE_PROMPTS, 1):
+        zimage.render(pipeline, prompt, args.resolution, args.sample_steps).save(
+            sample_dir / f'step-{step:06d}-{number}.png')
     pipeline.transformer.train()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    image.save(path)
 
 
 def main():
@@ -168,9 +178,11 @@ def main():
     parser.add_argument('--rank', type=int, default=16, help='LoRA rank')
     parser.add_argument('--lora-alpha', type=int, default=16, help='LoRA alpha')
     parser.add_argument('--max-sequence-length', type=int, default=256, help='Caption token limit')
+    parser.add_argument('--caption-dropout', type=float, default=0.1, help='Share of covers trained without their caption')
     parser.add_argument('--checkpointing-steps', type=int, default=500, help='Steps between checkpoints and samples')
     parser.add_argument('--checkpoints-total-limit', type=int, default=3, help='Checkpoints to keep')
-    parser.add_argument('--sample-prompt', default=EXAMPLE_PROMPT, help='Prompt rendered at each checkpoint')
+    parser.add_argument('--sample-prompt', action='append',
+                        help='Prompt rendered at each checkpoint; repeat for several (default: three imaginary albums)')
     parser.add_argument('--sample-steps', type=int, default=28, help='Inference steps for the sample')
     parser.add_argument('--dataloader-workers', type=int, default=8, help='Processes decoding and resizing covers')
     parser.add_argument('--gradient-checkpointing', action='store_true', help='Trade speed for less GPU memory')
@@ -182,6 +194,7 @@ def main():
     args = parser.parse_args()
 
     torch.manual_seed(args.seed)
+    random.seed(args.seed)
     torch.backends.cuda.matmul.allow_tf32 = True
     device = torch.device('cuda')
     dtype = zimage.DTYPE
@@ -239,8 +252,8 @@ def main():
         if step % args.checkpointing_steps == 0 or step == total_steps:
             checkpoint_dir = save_checkpoint(args.output_dir, step, transformer, optimizer, lr_scheduler,
                                              args.checkpoints_total_limit)
-            save_sample(pipeline, args, args.output_dir / 'samples' / f'step-{step}.png')
-            tqdm.write(f'Saved {checkpoint_dir} and a sample')
+            save_samples(pipeline, args, args.output_dir / 'samples', step)
+            tqdm.write(f'Saved {checkpoint_dir} and samples')
     progress.close()
 
     if covers_per_second:

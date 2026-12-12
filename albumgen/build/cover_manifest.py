@@ -1,6 +1,6 @@
 """Index the raw covers that are usable for artwork training: one JSONL line per cover.
 
-    {"file_name": "123.jpg", "width": 600, "height": 600, "text": "<image prompt>"}
+    {"file_name": "123.jpg", "width": 600, "height": 600, "text": "<cover caption>"}
 
 This is the only preprocessing the Z-Image trainer needs. The images themselves stay as
 scraped and are cropped and resized while training.
@@ -14,7 +14,7 @@ from PIL import Image
 from tqdm import tqdm
 
 from albumgen import config, discogs_db
-from albumgen.release_format import album_keys, release_image_prompt
+from albumgen.release_format import album_keys, release_cover_caption
 
 
 def image_size(filename):
@@ -56,7 +56,7 @@ def main():
                 try:
                     if 'genres' not in release or release['year'] == 0:
                         raise KeyError('genres or year')
-                    text = release_image_prompt(release, none_without_styles=False)
+                    text = release_cover_caption(release)
                     keys = album_keys(release)
                 except (KeyError, TypeError):
                     stats['no usable release data'] += 1

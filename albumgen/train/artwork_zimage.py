@@ -12,6 +12,7 @@ measured speed and the projected time per epoch.
 import argparse
 import copy
 import json
+import os
 import shutil
 import time
 from pathlib import Path
@@ -44,10 +45,15 @@ TRAINING_STATE_FILE = 'training_state.pt'
 class CoverDataset(Dataset):
     """Covers from a manifest, centre-cropped to a square and resized as they are read."""
 
-    def __init__(self, manifest_path, image_dir, resolution):
+    def __init__(self, manifest_path, image_dir, resolution, only_present=False):
         with open(manifest_path, encoding='utf-8') as f:
             self.covers = [json.loads(line) for line in f]
         self.image_dir = Path(image_dir)
+        if only_present:
+            present = set(os.listdir(self.image_dir))
+            listed = len(self.covers)
+            self.covers = [cover for cover in self.covers if cover['file_name'] in present]
+            print(f'{len(self.covers)} of {listed} covers in the manifest are present in {self.image_dir}')
         self.resolution = resolution
 
     def __len__(self):
@@ -170,6 +176,8 @@ def main():
     parser.add_argument('--gradient-checkpointing', action='store_true', help='Trade speed for less GPU memory')
     parser.add_argument('--quantize', action='store_true',
                         help='Load the transformer and text encoder 4-bit (for GPUs under 24 GB)')
+    parser.add_argument('--only-present', action='store_true',
+                        help='Train on the manifest covers that are in --image-dir now, e.g. while an upload is still running')
     parser.add_argument('--seed', type=int, default=0, help='Random seed')
     args = parser.parse_args()
 
@@ -178,7 +186,7 @@ def main():
     device = torch.device('cuda')
     dtype = zimage.DTYPE
 
-    dataset = CoverDataset(args.manifest, args.image_dir, args.resolution)
+    dataset = CoverDataset(args.manifest, args.image_dir, args.resolution, args.only_present)
     dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True, drop_last=True, collate_fn=collate,
                             num_workers=args.dataloader_workers, pin_memory=True,
                             persistent_workers=args.dataloader_workers > 0)

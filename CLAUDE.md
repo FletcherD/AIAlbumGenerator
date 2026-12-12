@@ -56,13 +56,14 @@ albumgen/
   twitter.py          create_tweet(text, media_path)
   generate.py         CLI: the full pipeline (--dry-run skips the tweet)
   describe.py         CLI: sample descriptions from a model
-  review.py           CLI: generate reviews for an album description
+  review.py           CLI: generate reviews for an album, given its cover caption
   scrape/
     releases.py         fetch random releases into the DB
     reviewed_albums.py  look up a review source's albums on Discogs and add them (--source pitchfork|mard)
     images.py           download every release's cover into the raw image dir
   build/
     text_datasets.py    DB + review source -> description and review JSONL (--reviews pitchfork|mard)
+    review_samples.py   review dataset -> caption/review training set (min review length, cap per album)
     pad_images.py       raw covers -> 512px white-padded squares
     clean_images.py     delete images PIL cannot read
     image_captions.py   write metadata.csv (file_name,text) for LoRA training
@@ -86,7 +87,7 @@ Defined in `release_format.py`. Album description, one JSONL record per album in
 {"text": "### Artist: Gary Numan\nTitle: Telekon\nGenre: Electronic, Synth-pop, New Wave\nYear: 1980\n\tA1: This Wreckage\n\tA2: ...\n"}
 ```
 
-Review record in `albumReviewDataset*.jsonl`: `{"input": "Artist: ...\nTitle: ...\nGenre: ...\nYear: ...", "output": "<review text>"}`; training wraps it as `<|album|>{input}<|review|>{output}<|endoftext|>`.
+Review record in `albumReviewDataset*.jsonl`: `{"input": "Artist: ...\nTitle: ...\nGenre: ...\nYear: ...", "output": "<review text>"}`. `build/review_samples.py` turns such a file (default: the Bandcamp one) into `reviewTrainingDataset.jsonl` records `{"caption", "review"}`, where the caption is `cover_caption(...)`, dropping reviews under `--min-words` (15) and keeping at most `--max-per-album` (5) per album: 117,736 reviews from 44,926 albums. Review training text is `{caption}\nReview: {review}{eos}` (`release_format.review_prompt`); the loss covers only the review and its end-of-text token, not the caption.
 
 Image prompt for the SD 1.5 LoRA (training captions and inference): `{genre} album by {artist} titled '{title}' from {year}, tracks include {first 3 tracks}`.
 
@@ -138,7 +139,7 @@ Discogs lists every pressing of an album as a separate release. `release_format.
 - `albumDescriptionDataset.jsonl` (320k), `albumReviewDataset_bandcamp.jsonl` (379k Bandcamp fan reviews, built by the separate `bandcamp_reviews` project), `albumReviewDataset_amazon.jsonl` (102k), `albumTextToImageDataset.csv` (unused by current code).
 - Review sources: `reviews.csv` (Pitchfork), `music_album_reviews.csv`, `mard/`.
 - Description models: `finetuned/`, `gpt2-descriptions-finetuned/`, `gpt2-descriptions-finetuned-old/`, `checkpoint-52500/` (GPT-2), `mistral-descriptions-finetune-old/` (Mistral-7B LoRA), `qwen2.5_1.5b_descriptions_finetuned/`, `qwen3_1.7b_descriptions_finetuned/`, `llama2-7b-finetune-brev/`.
-- Review models: `gpt2-review-finetuned/` (only `checkpoint-3000`), `gpt2-review-finetuned-pitchfork/`, `gpt2-review-finetuned-amazon/`, `qwen2.5_3b_reviews_finetuned/`, `qwen3_4b_reviews_finetuned/`.
+- Review models: none kept. Train one with `uv run python -m albumgen.train.text --model qwen3-1.7b --task reviews --max-length 256`.
 - Artwork LoRA: `album-cover-lora/checkpoint-5400`, `checkpoint-15000/`. The LoRA itself is `pytorch_lora_weights.safetensors`; the rest of each checkpoint is resume state.
 - Each run keeps its final model (where one was saved) and its last checkpoint only.
 - `coverManifest.jsonl` - index of the 112k raw covers used for Z-Image training.
@@ -148,8 +149,7 @@ Discogs lists every pressing of an album as a separate release. `release_format.
 ## Pitfalls
 
 - `build/text_datasets.py` and `build/image_captions.py` overwrite the dataset files that existing models were trained on. Use their output options to write elsewhere when experimenting.
-- The review and description models on disk never emit end-of-text: they were trained with a collator that ignored the EOS label, so they generate until `max_new_tokens`. `train/text.py` now trains on EOS (`CausalLMCollator`), so only models trained from now on stop by themselves. The description dataset texts contain no EOS at all.
-- `gpt2-review-finetuned-amazon` writes Pitchfork-style critic prose, not Amazon customer reviews; `gpt2-review-finetuned/checkpoint-3000` is the Bandcamp GPT-2 at 13% of one epoch; the two Qwen review adapters stopped at 200 steps (1% of an epoch).
+- Description models trained before the `CausalLMCollator` in `train/text.py` (`gpt2-descriptions-finetuned*`, the Qwen and Mistral description adapters) never emit end-of-text: their dataset texts had no EOS and the old collator ignored the EOS label, so they generate until `max_new_tokens`. Training now appends the tokenizer's EOS and trains on it.
 - `genre_str` gives `None` for a release without styles even if it has genres. The datasets and models were built that way, so it is kept.
 - GPT-2 description models reproduce real artists and "Various" compilations; the Discogs popularity check (`--max-artist-popularity`, default 1000) and a sampling temperature of 1.3 are the mitigations.
 - One GPU job at a time: the card has 12 GB, and a training run alongside the pipeline makes Stable Diffusion run out of memory.

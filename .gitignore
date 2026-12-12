@@ -43,3 +43,5 @@ cover_samples/
 logs/
 wandb/
 archive/
+*_finetuned/
+reviewTrainingDataset.jsonl

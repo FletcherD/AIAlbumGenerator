@@ -178,7 +178,9 @@ class ModelConfig:
         "qwen2.5-7b": "Qwen/Qwen2.5-7B",
         "qwen2.5-1.5b-instruct": "Qwen/Qwen2.5-1.5B-Instruct",
         "qwen2.5-3b-instruct": "Qwen/Qwen2.5-3B-Instruct",
-        "qwen2.5-7b-instruct": "Qwen/Qwen2.5-7B-Instruct"
+        "qwen2.5-7b-instruct": "Qwen/Qwen2.5-7B-Instruct",
+        "qwen3-4b": "Qwen/Qwen3-4B",
+        "qwen3-1.7b": "Qwen/Qwen3-1.7B",
     }
     
     @classmethod
@@ -211,6 +213,8 @@ class ModelConfig:
     @classmethod
     def needs_peft(cls, model_key):
         """Check if model needs PEFT/LoRA (for larger models)"""
+        # if '1.5b' in model_key or '1.7b' in model_key:
+        #     return False
         return cls.is_mistral(model_key) or cls.is_qwen(model_key)
 
 
@@ -288,7 +292,8 @@ def setup_model_and_tokenizer(model_key, task):
             raise RuntimeError(f"PEFT is required for {model_key} but not available")
         
         # Determine if we need quantization based on model size
-        needs_quantization = "7b" in model_key or "large" in model_key
+        # Only use quantization for 7B+ models to save memory
+        needs_quantization = "7b" in model_key or "4b" in model_key or "large" in model_key
 
         if needs_quantization:
             # Use QLoRA for larger models (7B+)
@@ -380,13 +385,16 @@ def get_training_args(model_key, task, output_dir, args):
             
     elif ModelConfig.needs_peft(model_key):
         # Determine batch sizes based on model size and memory requirements
-        if "1.5b" in model_key:
+        if "1.5b" in model_key or "1.7b" in model_key:
             batch_size = 2 if task == "descriptions" else 2
             grad_accum = 4 if task == "descriptions" else 8
         elif "3b" in model_key:
             batch_size = 2 if task == "descriptions" else 1
             grad_accum = 8 if task == "descriptions" else 16
-        else:  # 7B models
+        elif "4b" in model_key:  # Qwen3-4B
+            batch_size = 1 if task == "descriptions" else 1
+            grad_accum = 8 if task == "descriptions" else 16
+        else:  # 7B+ models
             batch_size = 2 if task == "descriptions" else 1
             grad_accum = 8 if task == "descriptions" else 16
         

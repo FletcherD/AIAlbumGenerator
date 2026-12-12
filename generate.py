@@ -16,6 +16,8 @@ eosToken = '<|endoftext|>'
 def parseAlbumDescription(text):
     text = text.strip(eosToken)
     text = text.strip()
+    text = text.strip("###")
+    text = text.strip()
     lines = text.split('\n')
     def getField(line, expectedName):
         fieldName, fieldValue = line.split(': ', maxsplit=1)

@@ -10,7 +10,7 @@ modelPath = './mistral-descriptions-finetune-old/checkpoint-3750'  # Use checkpo
 
 def inferAlbumDescription(tokenizer, model, temperature=1.0):
     """Generate album description using the loaded model"""
-    prompt = tokenizer.eos_token + '\nArtist:'
+    prompt = tokenizer.eos_token
     inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
     
     with torch.no_grad():

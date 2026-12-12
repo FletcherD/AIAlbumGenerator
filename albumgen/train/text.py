@@ -13,14 +13,14 @@ from peft import LoraConfig, TaskType, get_peft_model
 from transformers import (
     AutoModelForCausalLM,
     AutoTokenizer,
-    DataCollatorForLanguageModeling,
     Trainer,
     TrainerCallback,
     TrainingArguments,
 )
 
 from albumgen import config
-from albumgen.text_model import ALBUM_TOKEN, REVIEW_TOKEN, quantization_config
+from albumgen.release_format import cover_caption, review_prompt
+from albumgen.text_model import quantization_config
 
 GPT2_MODELS = {
     'gpt2': 'gpt2',
@@ -44,11 +44,11 @@ MODELS = {**GPT2_MODELS, **LORA_MODELS}
 
 LORA_TARGET_MODULES = ['q_proj', 'v_proj', 'k_proj', 'o_proj', 'gate_proj', 'up_proj', 'down_proj']
 
-DEFAULT_DATASETS = {'descriptions': config.DESCRIPTION_DATASET, 'reviews': config.REVIEW_DATASET}
+DEFAULT_DATASETS = {'descriptions': config.DESCRIPTION_DATASET, 'reviews': config.REVIEW_TRAINING_DATASET}
 
 SAMPLE_PROMPTS = {
     'descriptions': 'Artist:',
-    'reviews': f'{ALBUM_TOKEN}Artist: Radiohead\nTitle: OK Computer\nGenre: Alternative Rock\nYear: 1997{REVIEW_TOKEN}',
+    'reviews': review_prompt(cover_caption('The Jellied Devils', 'What Ever You Want', 'Rock, Garage Rock, Punk', 2012)),
 }
 
 
@@ -89,31 +89,45 @@ class SampleGenerationCallback(TrainerCallback):
             wandb.log({'step': state.global_step, 'sample_prompt': self.prompt, 'sample_generated': generated})
 
 
-class CausalLMCollator(DataCollatorForLanguageModeling):
-    """Pads a batch and trains on every real token.
+class CausalLMCollator:
+    """Pads a batch and sets the labels: every real token after the example's prompt.
 
-    The stock collator ignores each token equal to the pad token. The pad token here is the
-    end-of-text token, so with it the model never learns to end a text.
+    Padding is told apart by position, not by token id, because the pad token is the end-of-text
+    token and the model has to learn to produce that.
     """
 
-    def torch_call(self, examples):
-        batch = super().torch_call(examples)
-        batch['labels'] = batch['input_ids'].masked_fill(batch['attention_mask'] == 0, -100)
-        return batch
+    def __init__(self, tokenizer, pad_to_multiple_of=None):
+        self.pad_token_id = tokenizer.pad_token_id
+        self.pad_to_multiple_of = pad_to_multiple_of
+
+    def __call__(self, features):
+        length = max(len(feature['input_ids']) for feature in features)
+        if self.pad_to_multiple_of:
+            length = -(-length // self.pad_to_multiple_of) * self.pad_to_multiple_of
+        input_ids = torch.full((len(features), length), self.pad_token_id, dtype=torch.long)
+        attention_mask = torch.zeros_like(input_ids)
+        labels = torch.full_like(input_ids, -100)
+        for i, feature in enumerate(features):
+            ids = torch.tensor(feature['input_ids'], dtype=torch.long)
+            input_ids[i, :len(ids)] = ids
+            attention_mask[i, :len(ids)] = 1
+            labels[i, feature['prompt_length']:len(ids)] = ids[feature['prompt_length']:]
+        return {'input_ids': input_ids, 'attention_mask': attention_mask, 'labels': labels}
 
 
-def load_texts(dataset_path, task, eos_token):
-    """Training texts from a JSONL dataset in the format of the given task."""
-    texts = []
+def load_examples(dataset_path, task, eos_token):
+    """Training examples from a JSONL dataset: the full text, and the leading prompt that is not trained on."""
+    examples = []
     with open(dataset_path, 'r', encoding='utf-8') as f:
         for line in f:
             item = json.loads(line)
             if task == 'descriptions':
                 if item['text'].strip():
-                    texts.append(item['text'])
+                    examples.append({'prompt': '', 'text': item['text'] + eos_token})
             else:
-                texts.append(f"{ALBUM_TOKEN}{item['input']}{REVIEW_TOKEN}{item['output']}{eos_token}")
-    return texts
+                prompt = review_prompt(item['caption'])
+                examples.append({'prompt': prompt, 'text': f"{prompt} {item['review']}{eos_token}"})
+    return examples
 
 
 def setup_model_and_tokenizer(model_key, task):
@@ -122,9 +136,6 @@ def setup_model_and_tokenizer(model_key, task):
 
     if not uses_lora(model_key):
         model = AutoModelForCausalLM.from_pretrained(model_name)
-        if task == 'reviews':
-            tokenizer.add_special_tokens({'additional_special_tokens': [ALBUM_TOKEN, REVIEW_TOKEN]})
-            model.resize_token_embeddings(len(tokenizer))
         tokenizer.pad_token = tokenizer.eos_token
         return model, tokenizer
 
@@ -150,10 +161,10 @@ def setup_model_and_tokenizer(model_key, task):
     return model, tokenizer
 
 
-def tokenize(examples, tokenizer, max_length, model_key):
-    if not uses_lora(model_key):
-        return tokenizer(examples['text'], truncation=True, padding=False, max_length=max_length)
-    return tokenizer(examples['text'], truncation=True, padding=True, max_length=max_length)
+def tokenize(examples, tokenizer, max_length):
+    tokenized = tokenizer(examples['text'], truncation=True, max_length=max_length)
+    prompt_lengths = [len(ids) for ids in tokenizer(examples['prompt'])['input_ids']]
+    return {'input_ids': tokenized['input_ids'], 'prompt_length': prompt_lengths}
 
 
 def lora_batch_size(model_key, task):
@@ -174,6 +185,8 @@ def training_arguments(model_key, task, output_dir, args):
         save_steps=args.save_steps,
         save_strategy='steps',
         report_to='wandb' if args.wandb else 'none',
+        max_steps=args.max_steps,
+        remove_unused_columns=False,
     )
     if not uses_lora(model_key):
         return TrainingArguments(
@@ -195,7 +208,6 @@ def training_arguments(model_key, task, output_dir, args):
         dataloader_pin_memory=False,
         gradient_checkpointing=False,
         fp16=True,
-        remove_unused_columns=False,
     )
 
 
@@ -211,9 +223,10 @@ def main():
                                      formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument('--model', required=True, choices=list(MODELS), help='Base model to fine-tune')
     parser.add_argument('--task', required=True, choices=['descriptions', 'reviews'],
-                        help='descriptions (unconditional) or reviews (conditioned on an album description)')
+                        help='descriptions (unconditional) or reviews (conditioned on a cover caption)')
     parser.add_argument('--dataset', help='Dataset JSONL file (default: the dataset of the task)')
     parser.add_argument('--epochs', type=int, default=3, help='Number of training epochs')
+    parser.add_argument('--max-steps', type=int, default=-1, help='Stop after this many steps; -1 trains for --epochs')
     parser.add_argument('--max-length', type=int, default=512, help='Maximum sequence length in tokens')
     parser.add_argument('--save-steps', type=int, default=500, help='Steps between checkpoint saves')
     parser.add_argument('--output-dir', help='Output directory (default: <model>_<task>_finetuned in the repo)')
@@ -229,12 +242,12 @@ def main():
 
     model, tokenizer = setup_model_and_tokenizer(args.model, args.task)
 
-    dataset = Dataset.from_list([{'text': text} for text in load_texts(dataset_path, args.task, tokenizer.eos_token)])
+    dataset = Dataset.from_list(load_examples(dataset_path, args.task, tokenizer.eos_token))
     print(f'Loaded {len(dataset)} training examples')
     if args.task == 'reviews':
         dataset = dataset.shuffle(seed=69)
     tokenized_dataset = dataset.map(
-        lambda examples: tokenize(examples, tokenizer, args.max_length, args.model),
+        lambda examples: tokenize(examples, tokenizer, args.max_length),
         batched=True,
         remove_columns=dataset.column_names,
     )
@@ -242,8 +255,7 @@ def main():
     trainer = Trainer(
         model=model,
         args=training_arguments(args.model, args.task, str(output_dir), args),
-        data_collator=CausalLMCollator(
-            tokenizer=tokenizer, mlm=False, pad_to_multiple_of=8 if uses_lora(args.model) else None),
+        data_collator=CausalLMCollator(tokenizer, pad_to_multiple_of=8 if uses_lora(args.model) else None),
         train_dataset=tokenized_dataset,
         callbacks=[] if args.no_samples else [SampleGenerationCallback(tokenizer, args.task)],
     )

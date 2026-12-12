@@ -19,6 +19,8 @@ MARD_REVIEWS = ROOT / 'mard' / 'mard_reviews.json'
 # Training datasets
 DESCRIPTION_DATASET = ROOT / 'albumDescriptionDataset.jsonl'
 REVIEW_DATASET = ROOT / 'albumReviewDataset.jsonl'
+BANDCAMP_REVIEWS = ROOT / 'albumReviewDataset_bandcamp.jsonl'
+REVIEW_TRAINING_DATASET = ROOT / 'reviewTrainingDataset.jsonl'
 
 # Models
 DESCRIPTION_MODEL = ROOT / 'finetuned'

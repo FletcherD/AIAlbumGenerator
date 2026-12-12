@@ -6,8 +6,7 @@ import torch
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-ALBUM_TOKEN = '<|album|>'
-REVIEW_TOKEN = '<|review|>'
+from albumgen.release_format import review_prompt
 
 
 def quantization_config():
@@ -69,9 +68,8 @@ def generate_description(model, tokenizer, prompt, temperature=1.0, max_new_toke
     return prompt + tokenizer.decode(output[0], skip_special_tokens=True)
 
 
-def generate_reviews(model, tokenizer, album_description, max_new_tokens=500, temperature=0.8, num_samples=1):
-    """Sample reviews for an album description (the Artist/Title/Genre/Year text)."""
-    prompt = f'{ALBUM_TOKEN}{album_description.strip()}{REVIEW_TOKEN}'
-    outputs = _sample(model, tokenizer, prompt, max_new_tokens=max_new_tokens, temperature=temperature,
+def generate_reviews(model, tokenizer, caption, max_new_tokens=200, temperature=0.8, num_samples=1):
+    """Sample reviews for an album given its cover caption (release_format.cover_caption)."""
+    outputs = _sample(model, tokenizer, review_prompt(caption), max_new_tokens=max_new_tokens, temperature=temperature,
                       num_return_sequences=num_samples, repetition_penalty=1.1)
     return [tokenizer.decode(output, skip_special_tokens=True).strip() for output in outputs]

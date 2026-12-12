@@ -19,6 +19,8 @@ IMAGE_PROMPT = "{genre} album by {artist} titled '{title}' from {year}, tracks i
 # the track names, which are not. IMAGE_PROMPT above is the format the SD 1.5 LoRA was trained on.
 COVER_CAPTION = 'Album cover of "{title}" by "{artist}". {genre}, {year}.'
 COVER_CAPTION_MAX_CHARS = 300
+# A review model continues this with a space and the review
+REVIEW_PROMPT = '{caption}\nReview:'
 
 GENRE_SUBSTITUTIONS = {'Folk, World, & Country': 'Folk / World / Country'}
 
@@ -82,6 +84,10 @@ def cover_caption(artist, title, genre, year):
         if len(caption) <= COVER_CAPTION_MAX_CHARS or len(terms) == 1:
             return caption
         terms.pop()
+
+
+def review_prompt(caption):
+    return REVIEW_PROMPT.format(caption=caption.strip())
 
 
 def release_cover_caption(release):

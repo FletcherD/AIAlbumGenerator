@@ -135,7 +135,7 @@ Discogs lists every pressing of an album as a separate release. `release_format.
 ## Data and models on disk (git-ignored)
 
 - `DiscogsDataset.db` - about 431,600 releases. `releases.txt` - 2023 plain-text dataset.
-- `albumDescriptionDataset.jsonl` (320k), `albumReviewDataset.jsonl` (379k), `albumReviewDataset_amazon.jsonl` (102k), `albumTextToImageDataset.csv` (unused by current code).
+- `albumDescriptionDataset.jsonl` (320k), `albumReviewDataset_bandcamp.jsonl` (379k Bandcamp fan reviews, built by the separate `bandcamp_reviews` project), `albumReviewDataset_amazon.jsonl` (102k), `albumTextToImageDataset.csv` (unused by current code).
 - Review sources: `reviews.csv` (Pitchfork), `music_album_reviews.csv`, `mard/`.
 - Description models: `finetuned/`, `gpt2-descriptions-finetuned/`, `gpt2-descriptions-finetuned-old/`, `checkpoint-52500/` (GPT-2), `mistral-descriptions-finetune-old/` (Mistral-7B LoRA), `qwen2.5_1.5b_descriptions_finetuned/`, `qwen3_1.7b_descriptions_finetuned/`, `llama2-7b-finetune-brev/`.
 - Review models: `gpt2-review-finetuned/` (only `checkpoint-3000`), `gpt2-review-finetuned-pitchfork/`, `gpt2-review-finetuned-amazon/`, `qwen2.5_3b_reviews_finetuned/`, `qwen3_4b_reviews_finetuned/`.

@@ -228,9 +228,10 @@ def main():
 
     transformer.train()
     progress = tqdm(total=total_steps, initial=step, desc='Training', unit='step')
-    started, first_step = time.time(), step
+    training_seconds, timed_steps, warmed_up = 0.0, 0, False
     batches = (batch for _ in iter(int, 1) for batch in dataloader)
     while step < total_steps:
+        step_started = time.time()
         for _ in range(args.gradient_accumulation_steps):
             with torch.autocast(device.type, dtype=dtype):
                 loss = training_loss(next(batches), scheduler, vae, transformer, pipeline, args, device)
@@ -241,9 +242,14 @@ def main():
         optimizer.zero_grad(set_to_none=True)
         step += 1
 
-        covers_per_second = (step - first_step) * covers_per_step / (time.time() - started)
+        # Speed excludes the first step (warm-up) and the time spent saving checkpoints and samples
+        if warmed_up:
+            training_seconds += time.time() - step_started
+            timed_steps += 1
+            covers_per_second = timed_steps * covers_per_step / training_seconds
+        warmed_up = True
         progress.update(1)
-        progress.set_postfix(loss=f'{loss.item():.4f}', covers_per_s=f'{covers_per_second:.2f}',
+        progress.set_postfix(loss=f'{loss.item():.4f}', covers_per_s=f'{covers_per_second:.2f}' if covers_per_second else '-',
                              gpu_gb=f'{torch.cuda.max_memory_allocated() / 2**30:.1f}')
 
         if step % args.checkpointing_steps == 0 or step == total_steps:

@@ -20,7 +20,6 @@ from transformers import (
 )
 
 from albumgen import config
-from albumgen.release_format import EOS_TOKEN
 from albumgen.text_model import ALBUM_TOKEN, REVIEW_TOKEN, quantization_config
 
 GPT2_MODELS = {
@@ -84,13 +83,26 @@ class SampleGenerationCallback(TrainerCallback):
             )
         model.train()
 
-        generated = self.tokenizer.decode(output[0], skip_special_tokens=False).split(EOS_TOKEN)[0]
+        generated = self.tokenizer.decode(output[0], skip_special_tokens=False).split(self.tokenizer.eos_token)[0]
         print(f"\n{'=' * 60}\nGENERATED SAMPLE AT STEP {state.global_step}\n{'=' * 60}\n{generated}\n{'=' * 60}\n")
         if wandb.run is not None:
             wandb.log({'step': state.global_step, 'sample_prompt': self.prompt, 'sample_generated': generated})
 
 
-def load_texts(dataset_path, task):
+class CausalLMCollator(DataCollatorForLanguageModeling):
+    """Pads a batch and trains on every real token.
+
+    The stock collator ignores each token equal to the pad token. The pad token here is the
+    end-of-text token, so with it the model never learns to end a text.
+    """
+
+    def torch_call(self, examples):
+        batch = super().torch_call(examples)
+        batch['labels'] = batch['input_ids'].masked_fill(batch['attention_mask'] == 0, -100)
+        return batch
+
+
+def load_texts(dataset_path, task, eos_token):
     """Training texts from a JSONL dataset in the format of the given task."""
     texts = []
     with open(dataset_path, 'r', encoding='utf-8') as f:
@@ -100,7 +112,7 @@ def load_texts(dataset_path, task):
                 if item['text'].strip():
                     texts.append(item['text'])
             else:
-                texts.append(f"{ALBUM_TOKEN}{item['input']}{REVIEW_TOKEN}{item['output']}{EOS_TOKEN}")
+                texts.append(f"{ALBUM_TOKEN}{item['input']}{REVIEW_TOKEN}{item['output']}{eos_token}")
     return texts
 
 
@@ -141,9 +153,7 @@ def setup_model_and_tokenizer(model_key, task):
 def tokenize(examples, tokenizer, max_length, model_key):
     if not uses_lora(model_key):
         return tokenizer(examples['text'], truncation=True, padding=False, max_length=max_length)
-    tokenized = tokenizer(examples['text'], truncation=True, padding=True, max_length=max_length)
-    tokenized['labels'] = tokenized['input_ids'][:]
-    return tokenized
+    return tokenizer(examples['text'], truncation=True, padding=True, max_length=max_length)
 
 
 def lora_batch_size(model_key, task):
@@ -219,7 +229,7 @@ def main():
 
     model, tokenizer = setup_model_and_tokenizer(args.model, args.task)
 
-    dataset = Dataset.from_list([{'text': text} for text in load_texts(dataset_path, args.task)])
+    dataset = Dataset.from_list([{'text': text} for text in load_texts(dataset_path, args.task, tokenizer.eos_token)])
     print(f'Loaded {len(dataset)} training examples')
     if args.task == 'reviews':
         dataset = dataset.shuffle(seed=69)
@@ -232,7 +242,7 @@ def main():
     trainer = Trainer(
         model=model,
         args=training_arguments(args.model, args.task, str(output_dir), args),
-        data_collator=DataCollatorForLanguageModeling(
+        data_collator=CausalLMCollator(
             tokenizer=tokenizer, mlm=False, pad_to_multiple_of=8 if uses_lora(args.model) else None),
         train_dataset=tokenized_dataset,
         callbacks=[] if args.no_samples else [SampleGenerationCallback(tokenizer, args.task)],

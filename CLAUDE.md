@@ -65,9 +65,11 @@ albumgen/
     pad_images.py       raw covers -> 512px white-padded squares
     clean_images.py     delete images PIL cannot read
     image_captions.py   write metadata.csv (file_name,text) for LoRA training
+    cover_manifest.py   index the raw covers usable for Z-Image training (size, shape, caption) as JSONL
     token_lengths.py    token length stats of the datasets, for choosing --max-length
   train/
     text.py             fine-tune GPT-2 (full) or Mistral/Qwen (LoRA) on descriptions or reviews
+    artwork_zimage.py   train a cover LoRA on Z-Image from the raw covers, streaming (for a rented 24 GB+ GPU)
 scripts/
   generate.sh         run the pipeline and tee to logs/generation_<timestamp>.txt (what a cron job should call)
   train_lora.sh       train the artwork LoRA with the diffusers example script
@@ -85,6 +87,19 @@ Defined in `release_format.py`. Album description, one JSONL record per album in
 Review record in `albumReviewDataset*.jsonl`: `{"input": "Artist: ...\nTitle: ...\nGenre: ...\nYear: ...", "output": "<review text>"}`; training wraps it as `<|album|>{input}<|review|>{output}<|endoftext|>`.
 
 Image prompt (LoRA training captions and inference): `{genre} album by {artist} titled '{title}' from {year}, tracks include {first 3 tracks}`.
+
+## Artwork models
+
+The bot renders with Stable Diffusion 1.5 plus the LoRA in `album-cover-lora/` (`artwork.py`), trained by `scripts/train_lora.sh` on the pre-padded 512px set in `IMAGE_DIR`. Those white pad bars are why generated covers need the trim step.
+
+`train/artwork_zimage.py` is the successor in preparation: a LoRA on `Tongyi-MAI/Z-Image` (6B, Apache 2.0). It needs no preprocessed image set:
+
+- `build/cover_manifest.py` (about 40 s) writes `coverManifest.jsonl`, keeping covers with short side >= 480 px and nearly square (116k of 176k). Discogs serves at most 600 px, so training is at 512 px.
+- The trainer reads the raw covers, centre-crops and resizes them in DataLoader workers (about 280 covers/s with 8 workers on the server, far more than a GPU consumes), and runs the VAE and text encoder on the GPU per batch. Nothing is cached, so resolution or cropping can change without reprocessing.
+- It imports neither the database nor `.env`, so a rented machine needs only the repo, `uv sync`, the raw cover directory and the manifest: `--image-dir`, `--manifest`.
+- Start with `--max-train-steps 20`; it prints measured covers/s, peak GPU memory and the projected time per epoch. `--quantize --gradient-checkpointing --batch-size 1` is for small GPUs.
+- The training step follows diffusers' `examples/dreambooth/train_dreambooth_lora_z_image.py` (see its `README_z_image.md`); that script itself preloads the whole dataset into memory and cannot take this many images.
+- Generating with a Z-Image LoRA is not wired into `artwork.py` yet.
 
 ## Description models and prompts
 
@@ -104,6 +119,7 @@ Image prompt (LoRA training captions and inference): `{genre} album by {artist} 
 - Review models: `gpt2-review-finetuned/` (only `checkpoint-3000`), `gpt2-review-finetuned-pitchfork/`, `gpt2-review-finetuned-amazon/`, `qwen2.5_3b_reviews_finetuned/`, `qwen3_4b_reviews_finetuned/`.
 - Artwork LoRA: `album-cover-lora/checkpoint-5400`, `checkpoint-15000/`. The LoRA itself is `pytorch_lora_weights.safetensors`; the rest of each checkpoint is resume state.
 - Each run keeps its final model (where one was saved) and its last checkpoint only.
+- `coverManifest.jsonl` - index of the 116k raw covers used for Z-Image training.
 - `generated_images/`, `logs/`, `wandb/` - outputs of past runs.
 - `archive/` - leftovers from older copies of the project (pre-2025 git history as a bundle, CLIP-like experiment weights, old patches). Not used by any code.
 

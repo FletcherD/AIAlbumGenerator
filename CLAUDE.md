@@ -21,7 +21,25 @@ A second, experimental line of work trains models to write a review for a given 
 
 External programs: ImageMagick `convert` (trimming generated covers), `yt-dlp` (downloading cover images), and for LoRA training a clone of https://github.com/huggingface/diffusers in `./diffusers` (git-ignored).
 
-Secrets are read from `.env` (git-ignored): `DISCOGS_TOKEN`, `TWITTER_API_KEY`, `TWITTER_API_SECRET`, `TWITTER_ACCESS_TOKEN`, `TWITTER_ACCESS_TOKEN_SECRET`, `TWITTER_BEARER_TOKEN`, `HF_TOKEN`, `OPENAI_API_KEY`. Importing `albumgen.discogs_api` fails without `DISCOGS_TOKEN`.
+Secrets are read from `.env` (git-ignored): `DISCOGS_TOKEN`, `TWITTER_API_KEY`, `TWITTER_API_SECRET`, `TWITTER_ACCESS_TOKEN`, `TWITTER_ACCESS_TOKEN_SECRET`, `TWITTER_BEARER_TOKEN`, `OPENAI_API_KEY`, and optionally `HF_TOKEN`. Importing `albumgen.discogs_api` fails without `DISCOGS_TOKEN`.
+
+`.env` is loaded into the process environment, so an `HF_TOKEN` in it is sent with every Hugging Face request. An expired token makes every download fail with a 401 "Repository Not Found", even for public models. Leave it unset unless a gated model (e.g. Mistral) needs it.
+
+## Checking that things work
+
+There is no test suite. These exercise each part without touching the real datasets or tweeting:
+
+```bash
+uv run python -m albumgen.generate --dry-run                 # full pipeline, no tweet
+uv run python -m albumgen.describe --count 3                 # description model only
+uv run python -m albumgen.artwork --output /somewhere/x.png  # artwork only
+uv run python -m albumgen.build.text_datasets --reviews pitchfork --limit 20000 \
+    --description-output /somewhere/d.jsonl --review-output /somewhere/r.jsonl
+uv run python -m albumgen.train.text --model gpt2 --task descriptions --dataset /somewhere/d.jsonl \
+    --epochs 1 --output-dir /somewhere/out
+```
+
+Put scratch output on the Storage disk, not `/tmp`: on the server `/tmp` is a 7.6 GB RAM-backed tmpfs, and a few model checkpoints fill it.
 
 ## Structure
 
@@ -94,5 +112,9 @@ Image prompt (LoRA training captions and inference): `{genre} album by {artist} 
 - `build/text_datasets.py` and `build/image_captions.py` overwrite the dataset files that existing models were trained on. Use their output options to write elsewhere when experimenting.
 - `genre_str` gives `None` for a release without styles even if it has genres. The datasets and models were built that way, so it is kept.
 - GPT-2 description models reproduce real artists and "Various" compilations; the Discogs popularity check (`--max-artist-popularity`, default 1000) and a sampling temperature of 1.3 are the mitigations.
+- One GPU job at a time: the card has 12 GB, and a training run alongside the pipeline makes Stable Diffusion run out of memory.
+- `generate.trim_image` trims with a 45% fuzz. On a low-contrast cover that matches the whole image, so such covers are kept untrimmed (ImageMagick 7 errors on them; older versions cut them to 1x1).
+- Description models trained on the `### ` dataset do not learn to stop and ramble on with empty track lines until the token limit; `parse_description` drops tracks without a title.
+- The server cannot load models much beyond what fits 12 GB VRAM / 15 GB RAM. Larger fine-tunes need a rented GPU.
 - Nothing schedules the bot at present.
 - The pre-2025 git history contained hardcoded API credentials. Never push `archive/local-copy/old-history-2023-2025.bundle` anywhere.

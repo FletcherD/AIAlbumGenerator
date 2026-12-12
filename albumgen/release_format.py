@@ -88,7 +88,7 @@ def parse_description(text):
     album['track_lines'] = []
     for line in lines[4:]:
         _, sep, track_title = line.partition(': ')
-        if sep:
+        if sep and track_title.strip():
             album['tracklist'].append(track_title.strip())
             album['track_lines'].append(line.strip())
     if not album['tracklist']:

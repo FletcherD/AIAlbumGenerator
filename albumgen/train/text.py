@@ -154,7 +154,7 @@ def split_validation(examples, task, count, seed=0):
     return train, [examples[i] for i in sorted(held_out)]
 
 
-def setup_model_and_tokenizer(model_key, task):
+def setup_model_and_tokenizer(model_key, task, full_precision=False):
     model_name = MODELS[model_key]
     tokenizer = AutoTokenizer.from_pretrained(model_name)
 
@@ -165,7 +165,7 @@ def setup_model_and_tokenizer(model_key, task):
 
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    quantized = is_quantized(model_key)
+    quantized = is_quantized(model_key) and not full_precision
     model = AutoModelForCausalLM.from_pretrained(
         model_name,
         quantization_config=quantization_config() if quantized else None,
@@ -233,12 +233,15 @@ def training_arguments(model_key, task, output_dir, args):
             fp16=torch.cuda.is_available(),
         )
     batch_size, gradient_accumulation_steps = lora_batch_size(model_key, task)
+    if args.batch_size:
+        batch_size, gradient_accumulation_steps = args.batch_size, args.gradient_accumulation_steps
     return TrainingArguments(
         **common,
         per_device_train_batch_size=batch_size,
         gradient_accumulation_steps=gradient_accumulation_steps,
         weight_decay=0.01,
         logging_steps=50,
+        save_total_limit=3,
         dataloader_pin_memory=False,
         gradient_checkpointing=False,
         fp16=True,
@@ -264,6 +267,12 @@ def main():
     parser.add_argument('--max-length', type=int, default=512, help='Maximum sequence length in tokens')
     parser.add_argument('--save-steps', type=int, default=500, help='Steps between checkpoint saves')
     parser.add_argument('--output-dir', help='Output directory (default: <model>_<task>_finetuned in the repo)')
+    parser.add_argument('--batch-size', type=int,
+                        help='LoRA models: examples per step (default: what fits a 12 GB GPU for the model)')
+    parser.add_argument('--gradient-accumulation-steps', type=int, default=1,
+                        help='LoRA models: steps accumulated per optimizer step when --batch-size is given')
+    parser.add_argument('--full-precision', action='store_true',
+                        help='LoRA models: load the base model in 16-bit instead of 4-bit, for a GPU with room')
     parser.add_argument('--eval-examples', type=int, default=1000,
                         help='Examples held out for the validation loss computed at every checkpoint')
     parser.add_argument('--patience', type=int, default=3,
@@ -280,7 +289,7 @@ def main():
         output_dir = config.ROOT / args.output_dir
     print(f'Model: {args.model}\nTask: {args.task}\nDataset: {dataset_path}\nOutput: {output_dir}\nEpochs: {args.epochs}')
 
-    model, tokenizer = setup_model_and_tokenizer(args.model, args.task)
+    model, tokenizer = setup_model_and_tokenizer(args.model, args.task, args.full_precision)
 
     train_examples, validation_examples = split_validation(
         load_examples(dataset_path, args.task, tokenizer.eos_token), args.task, args.eval_examples)

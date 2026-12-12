@@ -51,7 +51,8 @@ albumgen/
   discogs_db.py       SQLite store of raw release JSON, table releases(id, jsonData)
   mard.py             loader for the MARD Amazon review dataset
   text_model.py       load_model (full model or LoRA adapter), generate_description, generate_reviews
-  artwork.py          generate_artwork(prompt) with SD 1.5 + latest LoRA checkpoint; CLI renders one cover
+  artwork.py          generate_artwork(prompt) with SD 1.5 + latest LoRA checkpoint; CLI renders covers for prompts with SD 1.5 or Z-Image
+  zimage.py           load_pipeline / render for Z-Image, shared by the CLI above and the trainer
   twitter.py          create_tweet(text, media_path)
   generate.py         CLI: the full pipeline (--dry-run skips the tweet)
   describe.py         CLI: sample descriptions from a model
@@ -95,12 +96,18 @@ The bot renders with Stable Diffusion 1.5 plus the LoRA in `album-cover-lora/` (
 
 `train/artwork_zimage.py` is the successor in preparation: a LoRA on `Tongyi-MAI/Z-Image` (6B, Apache 2.0). It needs no preprocessed image set:
 
-- `build/cover_manifest.py` (about 40 s) writes `coverManifest.jsonl`, keeping covers with short side >= 480 px and nearly square (116k of 176k). Discogs serves at most 600 px, so training is at 512 px.
+- `build/cover_manifest.py` (about 40 s) writes `coverManifest.jsonl`, keeping covers with short side >= 480 px and nearly square, one per album (112k of 176k). Discogs serves at most 600 px, so training is at 512 px.
 - The trainer reads the raw covers, centre-crops and resizes them in DataLoader workers (about 280 covers/s with 8 workers on the server, far more than a GPU consumes), and runs the VAE and text encoder on the GPU per batch. Nothing is cached, so resolution or cropping can change without reprocessing.
 - It imports neither the database nor `.env`, so a rented machine needs only the repo, `uv sync`, the raw cover directory and the manifest: `--image-dir`, `--manifest`.
 - Start with `--max-train-steps 20`; it prints measured covers/s, peak GPU memory and the projected time per epoch. `--quantize --gradient-checkpointing --batch-size 1` is for small GPUs.
 - The training step follows diffusers' `examples/dreambooth/train_dreambooth_lora_z_image.py` (see its `README_z_image.md`); that script itself preloads the whole dataset into memory and cannot take this many images.
 - Generating with a Z-Image LoRA is not wired into `artwork.py` yet.
+
+## Duplicates and skew
+
+Releases were scraped at random, so the data mirrors Discogs: Rock about a third, Electronic nearly as much, Children's under 1%; "Various" compilations are 6% (`build/dataset_stats.py` shows all of it). Genre is deliberately left unbalanced.
+
+Discogs lists every pressing of an album as a separate release. `release_format.album_keys` identifies pressings of one album (same Discogs master, or same artist and title), and both `build/text_datasets.py` and `build/cover_manifest.py` keep only the first one.
 
 ## Description models and prompts
 
@@ -120,7 +127,7 @@ The bot renders with Stable Diffusion 1.5 plus the LoRA in `album-cover-lora/` (
 - Review models: `gpt2-review-finetuned/` (only `checkpoint-3000`), `gpt2-review-finetuned-pitchfork/`, `gpt2-review-finetuned-amazon/`, `qwen2.5_3b_reviews_finetuned/`, `qwen3_4b_reviews_finetuned/`.
 - Artwork LoRA: `album-cover-lora/checkpoint-5400`, `checkpoint-15000/`. The LoRA itself is `pytorch_lora_weights.safetensors`; the rest of each checkpoint is resume state.
 - Each run keeps its final model (where one was saved) and its last checkpoint only.
-- `coverManifest.jsonl` - index of the 116k raw covers used for Z-Image training.
+- `coverManifest.jsonl` - index of the 112k raw covers used for Z-Image training.
 - `generated_images/`, `logs/`, `wandb/` - outputs of past runs.
 - `archive/` - leftovers from older copies of the project (pre-2025 git history as a bundle, CLIP-like experiment weights, old patches). Not used by any code.
 

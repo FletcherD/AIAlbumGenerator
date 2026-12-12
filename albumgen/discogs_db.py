@@ -5,7 +5,8 @@ import time
 
 from albumgen import config
 
-con = sqlite3.connect(config.DB_PATH)
+# multiprocessing.Pool reads iter_releases() from a helper thread, hence check_same_thread=False
+con = sqlite3.connect(config.DB_PATH, check_same_thread=False)
 cur = con.cursor()
 
 

@@ -148,6 +148,8 @@ Discogs lists every pressing of an album as a separate release. `release_format.
 ## Pitfalls
 
 - `build/text_datasets.py` and `build/image_captions.py` overwrite the dataset files that existing models were trained on. Use their output options to write elsewhere when experimenting.
+- The review and description models on disk never emit end-of-text: they were trained with a collator that ignored the EOS label, so they generate until `max_new_tokens`. `train/text.py` now trains on EOS (`CausalLMCollator`), so only models trained from now on stop by themselves. The description dataset texts contain no EOS at all.
+- `gpt2-review-finetuned-amazon` writes Pitchfork-style critic prose, not Amazon customer reviews; `gpt2-review-finetuned/checkpoint-3000` is the Bandcamp GPT-2 at 13% of one epoch; the two Qwen review adapters stopped at 200 steps (1% of an epoch).
 - `genre_str` gives `None` for a release without styles even if it has genres. The datasets and models were built that way, so it is kept.
 - GPT-2 description models reproduce real artists and "Various" compilations; the Discogs popularity check (`--max-artist-popularity`, default 1000) and a sampling temperature of 1.3 are the mitigations.
 - One GPU job at a time: the card has 12 GB, and a training run alongside the pipeline makes Stable Diffusion run out of memory.

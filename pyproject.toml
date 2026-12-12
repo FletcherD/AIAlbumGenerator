@@ -1,7 +1,7 @@
 [project]
 name = "discogs-gpt2"
 version = "0.1.0"
-description = "Add your description here"
+description = "Generates imaginary albums with artwork and track listings, and tweets them"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -9,12 +9,16 @@ dependencies = [
     "bitsandbytes>=0.47.0",
     "datasets>=4.0.0",
     "diffusers>=0.35.1",
-    "dotenv>=0.9.9",
     "langdetect>=1.0.9",
     "numpy>=2.3.2",
+    "pandas>=2.3.0",
     "peft>=0.17.1",
+    "pillow>=11.0.0",
+    "python-dotenv>=1.0.0",
+    "requests>=2.32.0",
     "torch>=2.8.0",
     "torchvision>=0.23.0",
+    "tqdm>=4.66.0",
     "transformers>=4.56.0",
     "tweepy>=4.16.0",
     "wandb>=0.21.3",

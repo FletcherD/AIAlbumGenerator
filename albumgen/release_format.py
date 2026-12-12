@@ -1,0 +1,104 @@
+"""The text formats shared by dataset building, training and generation.
+
+Album description:
+    Artist: Gary Numan
+    Title: Telekon
+    Genre: Electronic, Synth-pop, New Wave
+    Year: 1980
+    \tA1: This Wreckage
+    \tA2: The Aircrash Bureau
+"""
+import re
+
+EOS_TOKEN = '<|endoftext|>'
+DESCRIPTION_PREFIX = '### '
+
+IMAGE_PROMPT = "{genre} album by {artist} titled '{title}' from {year}, tracks include {first_tracks}"
+
+GENRE_SUBSTITUTIONS = {'Folk, World, & Country': 'Folk / World / Country'}
+
+
+def artist_str(release):
+    """Join a Discogs release's artist list into one string, or None if it has no artists."""
+    if 'artists' not in release:
+        return None
+    r = ''
+    for artist in release['artists']:
+        # Discogs disambiguates same-named artists with a numeric suffix: "Nirvana (2)"
+        r += re.sub(r' \([0-9]*\)', '', artist['name'])
+        if artist['join'] != '':
+            if artist['join'] != ',':
+                r += ' '
+            r += artist['join'] + ' '
+    return r
+
+
+def genre_str(release):
+    genres = []
+    if 'genres' in release:
+        genres += release['genres']
+    if 'styles' in release:
+        genres += release['styles']
+    else:
+        # A release without styles gets "None" even if it has genres. The existing
+        # datasets and models were built with this, so it is kept.
+        genres = ['None']
+    return ', '.join(GENRE_SUBSTITUTIONS.get(g, g) for g in genres)
+
+
+def description_str(release):
+    r = 'Artist: {}\n'.format(artist_str(release))
+    r += 'Title: {}\n'.format(release['title'])
+    r += 'Genre: {}\n'.format(genre_str(release))
+    r += 'Year: {}\n'.format(release['year'])
+    for track in release['tracklist']:
+        r += '\t{position}: {title}\n'.format(**track)
+    return r
+
+
+def image_prompt(artist, title, genre, year, track_titles):
+    return IMAGE_PROMPT.format(genre=genre, artist=artist, title=title, year=year,
+                               first_tracks=', '.join(track_titles[:3]))
+
+
+def release_image_prompt(release):
+    return image_prompt(artist_str(release), release['title'], genre_str(release), release['year'],
+                        [track['title'] for track in release['tracklist']])
+
+
+def parse_description(text):
+    """Parse a generated album description into a dict.
+
+    Returns artist, title, genre, year, tracklist (titles) and track_lines (the
+    "position: title" lines). Raises ValueError if the text does not follow the format.
+    """
+    text = text.replace(EOS_TOKEN, '').strip().lstrip('#').strip()
+    lines = text.split('\n')
+    if len(lines) < 5:
+        raise ValueError('description has fewer than 5 lines')
+
+    album = {}
+    for line, name in zip(lines, ('Artist', 'Title', 'Genre', 'Year')):
+        field_name, sep, value = line.partition(': ')
+        if not sep or field_name != name:
+            raise ValueError(f'expected "{name}: ...", got {line!r}')
+        album[name.lower()] = value.strip()
+
+    album['tracklist'] = []
+    album['track_lines'] = []
+    for line in lines[4:]:
+        _, sep, track_title = line.partition(': ')
+        if sep:
+            album['tracklist'].append(track_title.strip())
+            album['track_lines'].append(line.strip())
+    if not album['tracklist']:
+        raise ValueError('description has no tracks')
+    return album
+
+
+def normalize_for_matching(text):
+    """Reduce an artist or title to a key for matching albums across datasets."""
+    if not text:
+        return ''
+    text = re.sub(r'\s+', '', text.lower())
+    return re.sub(r'[.,!?;:"\'()]', '', text)

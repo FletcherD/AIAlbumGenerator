@@ -1,12 +1,14 @@
-#!/usr/bin/env python3
 """
 Analyze token lengths in datasets to determine optimal max_length for GPT-2 training
 """
 import json
-import numpy as np
-from transformers import GPT2Tokenizer
-from tqdm import tqdm
 import os
+
+import numpy as np
+from tqdm import tqdm
+from transformers import GPT2Tokenizer
+
+from albumgen import config
 
 def analyze_dataset_lengths(dataset_path, tokenizer, dataset_name):
     """Analyze token lengths for a JSONL dataset"""
@@ -29,8 +31,6 @@ def analyze_dataset_lengths(dataset_path, tokenizer, dataset_name):
             # Get text content based on dataset format
             if 'text' in data:
                 text = data['text']
-            elif 'note' in data:
-                text = data['note']
             elif 'input' in data and 'output' in data:
                 # For review dataset, combine input and output
                 text = data['input'] + data['output']
@@ -160,8 +160,8 @@ def main():
     
     # Define datasets to analyze
     datasets = {
-        'Album Descriptions': 'albumDescriptionDataset.jsonl',
-        'Album Reviews': 'albumReviewDataset.jsonl'
+        'Album Descriptions': config.DESCRIPTION_DATASET,
+        'Album Reviews': config.REVIEW_DATASET,
     }
     
     all_stats = {}

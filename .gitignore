@@ -1,0 +1,43 @@
+# secrets
+.env
+cookies.txt
+
+# environments and tooling
+.venv/
+.venv-old/
+create/
+node_modules/
+__pycache__/
+.idea/
+.claude/settings.local.json
+
+# third-party checkouts and source datasets
+diffusers/
+mard/
+mard.zip
+reviews.csv
+music_album_reviews.csv
+
+# scraped and derived data
+*.db
+*.jsonl
+albumTextToImageDataset.csv
+releases.txt
+
+# models and checkpoints
+*.pth
+*.safetensors
+*.bin
+finetuned/
+album-cover-lora/
+checkpoint-*/
+llama2-7b-finetune-brev/
+gpt2-*/
+mistral*/
+qwen*/
+
+# run outputs
+generated_images/
+logs/
+wandb/
+archive/

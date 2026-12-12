@@ -100,6 +100,18 @@ The bot renders with Stable Diffusion 1.5 plus the LoRA in `album-cover-lora/` (
 - The trainer reads the raw covers, centre-crops and resizes them in DataLoader workers (about 280 covers/s with 8 workers on the server, far more than a GPU consumes), and runs the VAE and text encoder on the GPU per batch. Nothing is cached, so resolution or cropping can change without reprocessing.
 - It imports neither the database nor `.env`, so a rented machine needs only the repo, `uv sync`, the raw cover directory and the manifest: `--image-dir`, `--manifest`.
 - Start with `--max-train-steps 20`; it prints measured covers/s, peak GPU memory and the projected time per epoch. `--quantize --gradient-checkpointing --batch-size 1` is for small GPUs.
+- Measured speeds at 512px: RTX 5090 (32 GB) unquantized, batch 1, no gradient checkpointing: 4.2 covers/s, 27.6 GB peak, and batch 2 runs out of memory. With gradient checkpointing batch 4/8/16 give 2.8/2.5/2.3 covers/s, so larger batches buy nothing; use batch 1 with `--gradient-accumulation-steps 4`. RTX 3060 quantized: 0.36 covers/s.
+- Cover captions use the real genre for releases without styles (`none_without_styles=False`), unlike the description datasets.
+
+### Training on a rented GPU (Vast.ai)
+
+The `vastai` CLI (`uvx vastai`) is configured on the desktop, not the server. The account is shared between sessions: record the instance id you create and never touch another.
+
+1. Pick an RTX 5090 offer with `cuda_max_good>=13.2` (the lockfile's torch needs it) and real bandwidth; test it after boot before using it (one host advertised 710 Mbps and delivered 3 MB/s down, 0.2 MB/s up). Image `pytorch/pytorch:2.7.1-cuda12.8-cudnn9-devel`, 80 GB disk.
+2. On the instance: install uv, clone the repo into `/workspace`, `uv sync`, download `Tongyi-MAI/Z-Image`.
+3. From the desktop, detached: `scripts/push_covers.sh root@HOST PORT` copies the manifest and the covers in random order (about 2.5 MB/s, a few hours) and marks `/workspace/UPLOAD_DONE`.
+4. On the instance: `scripts/train_zimage_while_uploading.sh TOTAL_STEPS [trainer options]` trains in 1000-step rounds on whatever has arrived, re-reading the manifest each round, with output in `/workspace/album-cover-zimage-lora`.
+5. Copy checkpoints home regularly; a stopped instance may not be restartable.
 - The training step follows diffusers' `examples/dreambooth/train_dreambooth_lora_z_image.py` (see its `README_z_image.md`); that script itself preloads the whole dataset into memory and cannot take this many images.
 - Generating with a Z-Image LoRA is not wired into `artwork.py` yet.
 

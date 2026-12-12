@@ -8,6 +8,8 @@ DB_PATH = ROOT / 'DiscogsDataset.db'
 RAW_IMAGE_DIR = Path('/media/media/Storage/Media/DiscogsImageDatasetRaw')
 IMAGE_DIR = Path('/media/media/Storage/Media/DiscogsImageDataset')
 IMAGE_CAPTIONS_CSV = IMAGE_DIR / 'metadata.csv'
+# Index of the raw covers usable for Z-Image training (albumgen.build.cover_manifest)
+COVER_MANIFEST = ROOT / 'coverManifest.jsonl'
 
 # Review sources
 PITCHFORK_REVIEWS_CSV = ROOT / 'reviews.csv'
@@ -25,6 +27,8 @@ DESCRIPTION_MODEL = ROOT / 'finetuned'
 DESCRIPTION_PROMPT = '\nArtist:'
 ARTWORK_LORA_DIR = ROOT / 'album-cover-lora'
 STABLE_DIFFUSION_BASE = 'runwayml/stable-diffusion-v1-5'
+ZIMAGE_BASE = 'Tongyi-MAI/Z-Image'
+ZIMAGE_LORA_DIR = ROOT / 'album-cover-zimage-lora'
 
 # Outputs
 GENERATED_IMAGE_DIR = ROOT / 'generated_images'

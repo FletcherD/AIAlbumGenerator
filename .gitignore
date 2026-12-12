@@ -30,6 +30,7 @@ releases.txt
 *.bin
 finetuned/
 album-cover-lora/
+album-cover-zimage-lora/
 checkpoint-*/
 llama2-7b-finetune-brev/
 gpt2-*/

@@ -13,61 +13,77 @@ A second, experimental line of work trains models to write a review for a given 
 
 - Working copy: `mediacenter` (`media@192.168.1.120`), `/media/media/Storage/Media/discogs-gpt2`. RTX 3060 12 GB. All data and models are here and are git-ignored.
 - Git remote: `git@github.com:FletcherD/AIAlbumGenerator.git`, branch `main`. Code only.
-- Image dataset (outside the repo): `/media/media/Storage/Media/DiscogsImageDatasetRaw` (as scraped) and `/media/media/Storage/Media/DiscogsImageDataset` (512px padded squares + `metadata.csv`). These paths are hardcoded in `DiscogsDataset.py`, `postProcessDiscogsImages.py`, `trainLoRA.sh`; `generate.sh` hardcodes the repo path.
+- Image dataset (outside the repo): `/media/media/Storage/Media/DiscogsImageDatasetRaw` (as scraped) and `/media/media/Storage/Media/DiscogsImageDataset` (512px padded squares + `metadata.csv`).
 
 ## Environment
 
-`uv` project (`pyproject.toml`, `uv.lock`, Python 3.13). Run scripts with `uv run python <script>`. `requirements.txt` is an older pip list, not the source of truth.
+`uv` project (`pyproject.toml`, `uv.lock`, Python 3.13). Everything runs from any directory as `uv run python -m albumgen.<module>`; every CLI has `--help`.
 
-Secrets are read from `.env` (git-ignored) via `python-dotenv`: `DISCOGS_TOKEN`, `TWITTER_API_KEY`, `TWITTER_API_SECRET`, `TWITTER_ACCESS_TOKEN`, `TWITTER_ACCESS_TOKEN_SECRET`, `TWITTER_BEARER_TOKEN`, `HF_TOKEN`, `OPENAI_API_KEY`.
+External programs: ImageMagick `convert` (trimming generated covers), `yt-dlp` (downloading cover images), and for LoRA training a clone of https://github.com/huggingface/diffusers in `./diffusers` (git-ignored).
+
+Secrets are read from `.env` (git-ignored): `DISCOGS_TOKEN`, `TWITTER_API_KEY`, `TWITTER_API_SECRET`, `TWITTER_ACCESS_TOKEN`, `TWITTER_ACCESS_TOKEN_SECRET`, `TWITTER_BEARER_TOKEN`, `HF_TOKEN`, `OPENAI_API_KEY`. Importing `albumgen.discogs_api` fails without `DISCOGS_TOKEN`.
+
+## Structure
+
+```
+albumgen/
+  config.py           every path and model location; nothing else hardcodes a path
+  release_format.py   the text formats: Discogs release -> description, image prompt, description parser
+  discogs_api.py      rate-limited Discogs API: get_release, search_releases, get_artist_popularity
+  discogs_db.py       SQLite store of raw release JSON, table releases(id, jsonData)
+  mard.py             loader for the MARD Amazon review dataset
+  text_model.py       load_model (full model or LoRA adapter), generate_description, generate_reviews
+  artwork.py          generate_artwork(prompt) with SD 1.5 + latest LoRA checkpoint; CLI renders one cover
+  twitter.py          create_tweet(text, media_path)
+  generate.py         CLI: the full pipeline (--dry-run skips the tweet)
+  describe.py         CLI: sample descriptions from a model
+  review.py           CLI: generate reviews for an album description
+  scrape/
+    releases.py         fetch random releases into the DB
+    reviewed_albums.py  look up a review source's albums on Discogs and add them (--source pitchfork|mard)
+    images.py           download every release's cover into the raw image dir
+  build/
+    text_datasets.py    DB + review source -> description and review JSONL (--reviews pitchfork|mard)
+    pad_images.py       raw covers -> 512px white-padded squares
+    clean_images.py     delete images PIL cannot read
+    image_captions.py   write metadata.csv (file_name,text) for LoRA training
+    token_lengths.py    token length stats of the datasets, for choosing --max-length
+  train/
+    text.py             fine-tune GPT-2 (full) or Mistral/Qwen (LoRA) on descriptions or reviews
+scripts/
+  generate.sh         run the pipeline and tee to logs/generation_<timestamp>.txt (what a cron job should call)
+  train_lora.sh       train the artwork LoRA with the diffusers example script
+docs/blogpost.txt     narrative write-up of the approach and what was learned
+```
 
 ## Text formats
 
-Album description, one JSONL record per album in `albumDescriptionDataset.jsonl`:
+Defined in `release_format.py`. Album description, one JSONL record per album in `albumDescriptionDataset.jsonl`:
 
 ```
 {"text": "### Artist: Gary Numan\nTitle: Telekon\nGenre: Electronic, Synth-pop, New Wave\nYear: 1980\n\tA1: This Wreckage\n\tA2: ...\n"}
 ```
 
-Review record in `albumReviewDataset*.jsonl`: `{"input": "Artist: ...\nTitle: ...\nGenre: ...\nYear: ...", "output": "<review text>"}`. `train.py` wraps these as `<|album|>...<|review|>...`.
+Review record in `albumReviewDataset*.jsonl`: `{"input": "Artist: ...\nTitle: ...\nGenre: ...\nYear: ...", "output": "<review text>"}`; training wraps it as `<|album|>{input}<|review|>{output}<|endoftext|>`.
 
-Image prompt (used for LoRA training captions and at inference): `{genre} album by {artist} titled '{title}' from {year}, tracks include {first 3 tracks}`.
+Image prompt (LoRA training captions and inference): `{genre} album by {artist} titled '{title}' from {year}, tracks include {first 3 tracks}`.
 
-## Components
+## Description models and prompts
 
-Scraping (Discogs API, rate-limited, needs `DISCOGS_TOKEN`):
-- `discogsApi.py` - API wrapper with rate limiting: `getReleaseInfo`, `getArtistPopularity` (sum of "have" counts), `searchReleaseByArtistAndTitle`.
-- `DiscogsDataset.py` - SQLite access to `DiscogsDataset.db`, table `releases(id, jsonData)` holding the raw release JSON. Also defines the image directory paths.
-- `scrapeDiscogsData.py` - adds 1000 random releases per run.
-- `scrapeDiscogsImages.py` - downloads cover images into the raw image dir.
-- `findReviewedAlbumsInDiscogs.py`, `findMardAlbumsInDiscogs.py` - look up albums from the review sources on Discogs and add missing ones to the DB.
+`config.DESCRIPTION_MODEL` is the model the pipeline uses and `config.DESCRIPTION_PROMPT` the text after EOS that starts a description. They go together:
 
-Dataset building:
-- `createAlbumDescriptionDataset.py` - DB + `reviews.csv` (Pitchfork) -> `albumDescriptionDataset.jsonl`, `albumReviewDataset.jsonl`.
-- `createAlbumDescriptionDatasetFromMard.py` - same outputs from the MARD Amazon review set (`mard/`, helpers in `mard_lookup.py`, `test_mard_script.py`). Writes the same output filenames as the script above.
-- `createTextToImageDataset.py` - writes `metadata.csv` (`file_name,text`) into the image dataset dir.
-- `postProcessDiscogsImages.py` - raw images -> 512px white-padded squares. `cleanImages.py <dir>` - removes unreadable images.
-- `analyzeDatasetTokenLengths.py` - token length stats for choosing `--max-length`.
+- `finetuned/` (GPT-2, 2023, the default): trained without the `### ` prefix, prompt `'\nArtist:'`.
+- Models trained on the current `### `-prefixed dataset (`gpt2-descriptions-finetuned*`, Mistral and Qwen adapters): prompt `''`.
 
-Training:
-- `train.py --model <key> --task descriptions|reviews [--dataset f] [--epochs 3] [--max-length 512] [--save-steps 500] [--output-dir d] [--wandb] [--no-samples]`. Model keys: `gpt2`, `gpt2-medium`, `gpt2-large`, `gpt2-xl` (full fine-tune); `mistral-7b[-instruct]`, `qwen2.5-{1.5b,3b,7b}[-instruct]`, `qwen3-{1.7b,4b}` (LoRA via PEFT, 4-bit quantized for 4B and up). Default output dir is `./<model>_<task>_finetuned`; resumes from the latest checkpoint in it.
-- `trainLoRA.sh` - SD 1.5 LoRA using `diffusers/examples/text_to_image/train_text_to_image_lora.py` (a local clone of huggingface/diffusers, git-ignored).
-
-Inference and posting:
-- `generate.py` - the full pipeline; `generate.sh` runs it and tees to `logs/generation_<timestamp>.txt`. Nothing schedules it at present.
-- `inferAlbumDescription.py` - loads a quantized PEFT adapter (`modelPath` at top of file) and samples descriptions.
-- `inferAlbumArtwork.py` - loads the LoRA from a checkpoint dir inside `album-cover-lora/`.
-- `inferAlbumReview.py --model_path <dir> [--album_description s] [--interactive]` - GPT-2 review generation.
-- `trimImage.sh` - ImageMagick trim of borders. `twitterApi.py` - `createTweet(text, mediaPath)`.
-- `testLoRA.py` - one-off LoRA sample.
+`load_model` treats a directory containing `adapter_config.json` as a LoRA adapter and loads its base model 4-bit quantized from Hugging Face; anything else is loaded as a full model. `generate.py` and `describe.py` take the model and prompt as options.
 
 ## Data and models on disk (git-ignored)
 
-- `DiscogsDataset.db` - 431,603 releases. `releases.txt` - 2023 plain-text dataset.
-- `albumDescriptionDataset.jsonl` (320k), `albumReviewDataset.jsonl` (379k), `albumReviewDataset_amazon.jsonl` (102k), `albumTextToImageDataset.csv`.
+- `DiscogsDataset.db` - about 431,600 releases. `releases.txt` - 2023 plain-text dataset.
+- `albumDescriptionDataset.jsonl` (320k), `albumReviewDataset.jsonl` (379k), `albumReviewDataset_amazon.jsonl` (102k), `albumTextToImageDataset.csv` (unused by current code).
 - Review sources: `reviews.csv` (Pitchfork), `music_album_reviews.csv`, `mard/`.
-- Description models: `finetuned/` (GPT-2, 2023, the model `generate.py` points at), `gpt2-descriptions-finetuned/`, `gpt2-descriptions-finetuned-old/`, `checkpoint-52500/` (GPT-2), `mistral-descriptions-finetune-old/` (Mistral-7B LoRA), `qwen2.5_1.5b_descriptions_finetuned/`, `qwen3_1.7b_descriptions_finetuned/`, `llama2-7b-finetune-brev/`.
-- Review models: `gpt2-review-finetuned/`, `gpt2-review-finetuned-pitchfork/`, `gpt2-review-finetuned-amazon/`, `qwen2.5_3b_reviews_finetuned/`, `qwen3_4b_reviews_finetuned/`.
+- Description models: `finetuned/`, `gpt2-descriptions-finetuned/`, `gpt2-descriptions-finetuned-old/`, `checkpoint-52500/` (GPT-2), `mistral-descriptions-finetune-old/` (Mistral-7B LoRA), `qwen2.5_1.5b_descriptions_finetuned/`, `qwen3_1.7b_descriptions_finetuned/`, `llama2-7b-finetune-brev/`.
+- Review models: `gpt2-review-finetuned/` (only `checkpoint-3000`), `gpt2-review-finetuned-pitchfork/`, `gpt2-review-finetuned-amazon/`, `qwen2.5_3b_reviews_finetuned/`, `qwen3_4b_reviews_finetuned/`.
 - Artwork LoRA: `album-cover-lora/checkpoint-5400`, `checkpoint-15000/`. The LoRA itself is `pytorch_lora_weights.safetensors`; the rest of each checkpoint is resume state.
 - Each run keeps its final model (where one was saved) and its last checkpoint only.
 - `generated_images/`, `logs/`, `wandb/` - outputs of past runs.
@@ -75,14 +91,8 @@ Inference and posting:
 
 ## Pitfalls
 
-- `generate.py` and `inferAlbumDescription.py` are out of step: `generate.py` builds a `transformers` pipeline from `./finetuned/` and passes it to `inferAlbumDescription()`, which now expects a raw model with `.generate()`. Reconcile them before running the pipeline.
-- `inferAlbumArtwork.getLatestCheckpoint()` takes `os.listdir(...)[-1]`, which is unordered; it is only reliable while `album-cover-lora/` holds a single checkpoint.
-- `inferAlbumReview.py` defaults to `./gpt2-review-finetuned`, which has no top-level model, only `checkpoint-3000`. `testLoRA.py` points at a checkpoint that no longer exists.
-- GPT-2 description models reproduce real artists and "Various" compilations; the Discogs popularity check in `generate.py` (reject above 1000) and a sampling temperature of 1.3 are the mitigations.
+- `build/text_datasets.py` and `build/image_captions.py` overwrite the dataset files that existing models were trained on. Use their output options to write elsewhere when experimenting.
+- `genre_str` gives `None` for a release without styles even if it has genres. The datasets and models were built that way, so it is kept.
+- GPT-2 description models reproduce real artists and "Various" compilations; the Discogs popularity check (`--max-artist-popularity`, default 1000) and a sampling temperature of 1.3 are the mitigations.
+- Nothing schedules the bot at present.
 - The pre-2025 git history contained hardcoded API credentials. Never push `archive/local-copy/old-history-2023-2025.bundle` anywhere.
-
-## References
-
-- `blogpost.txt` - narrative write-up of the approach and what was learned.
-- LoRA training script docs: `diffusers/examples/text_to_image/README.md`.
-- MARD dataset description: `mard/README.txt`.

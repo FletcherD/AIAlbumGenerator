@@ -5,6 +5,8 @@ GPT-2 models are fine-tuned in full. Mistral and Qwen models get a LoRA adapter,
 """
 import argparse
 import json
+import os
+import random
 
 import torch
 import wandb
@@ -13,6 +15,7 @@ from peft import LoraConfig, TaskType, get_peft_model
 from transformers import (
     AutoModelForCausalLM,
     AutoTokenizer,
+    EarlyStoppingCallback,
     Trainer,
     TrainerCallback,
     TrainingArguments,
@@ -130,6 +133,27 @@ def load_examples(dataset_path, task, eos_token):
     return examples
 
 
+def split_validation(examples, task, count, seed=0):
+    """Hold out about count examples for validation. Reviews are held out by album (all reviews
+    sharing a prompt), so the validation loss measures reviews of albums not trained on."""
+    rng = random.Random(seed)
+    if task == 'descriptions':
+        held_out = set(rng.sample(range(len(examples)), count))
+    else:
+        by_prompt = {}
+        for i, example in enumerate(examples):
+            by_prompt.setdefault(example['prompt'], []).append(i)
+        prompts = list(by_prompt)
+        rng.shuffle(prompts)
+        held_out = set()
+        for prompt in prompts:
+            if len(held_out) >= count:
+                break
+            held_out.update(by_prompt[prompt])
+    train = [example for i, example in enumerate(examples) if i not in held_out]
+    return train, [examples[i] for i in sorted(held_out)]
+
+
 def setup_model_and_tokenizer(model_key, task):
     model_name = MODELS[model_key]
     tokenizer = AutoTokenizer.from_pretrained(model_name)
@@ -184,7 +208,15 @@ def training_arguments(model_key, task, output_dir, args):
         warmup_steps=100,
         save_steps=args.save_steps,
         save_strategy='steps',
+        # Validation loss at every checkpoint decides the best model and when training has plateaued
+        eval_strategy='steps',
+        eval_steps=args.save_steps,
+        per_device_eval_batch_size=4,
+        load_best_model_at_end=True,
+        metric_for_best_model='eval_loss',
+        greater_is_better=False,
         report_to='wandb' if args.wandb else 'none',
+        run_name=f'{model_key}-{task}',
         max_steps=args.max_steps,
         remove_unused_columns=False,
         # Batches of similar length waste little on padding: 1% extra tokens instead of 19% at batch size 2
@@ -232,7 +264,13 @@ def main():
     parser.add_argument('--max-length', type=int, default=512, help='Maximum sequence length in tokens')
     parser.add_argument('--save-steps', type=int, default=500, help='Steps between checkpoint saves')
     parser.add_argument('--output-dir', help='Output directory (default: <model>_<task>_finetuned in the repo)')
-    parser.add_argument('--wandb', action='store_true', help='Log to wandb')
+    parser.add_argument('--eval-examples', type=int, default=1000,
+                        help='Examples held out for the validation loss computed at every checkpoint')
+    parser.add_argument('--patience', type=int, default=3,
+                        help='Stop after this many checkpoints in a row without the validation loss improving')
+    parser.add_argument('--min-improvement', type=float, default=0.002,
+                        help='Smallest drop in validation loss that counts as improving')
+    parser.add_argument('--wandb', action='store_true', help='Log to wandb (project AIAlbumGenerator unless WANDB_PROJECT is set)')
     parser.add_argument('--no-samples', action='store_true', help='Do not generate a sample at each checkpoint')
     args = parser.parse_args()
 
@@ -244,22 +282,29 @@ def main():
 
     model, tokenizer = setup_model_and_tokenizer(args.model, args.task)
 
-    dataset = Dataset.from_list(load_examples(dataset_path, args.task, tokenizer.eos_token))
-    print(f'Loaded {len(dataset)} training examples')
-    if args.task == 'reviews':
-        dataset = dataset.shuffle(seed=69)
-    tokenized_dataset = dataset.map(
-        lambda examples: tokenize(examples, tokenizer, args.max_length),
-        batched=True,
-        remove_columns=dataset.column_names,
-    )
+    train_examples, validation_examples = split_validation(
+        load_examples(dataset_path, args.task, tokenizer.eos_token), args.task, args.eval_examples)
+    print(f'Loaded {len(train_examples)} training and {len(validation_examples)} validation examples')
+
+    def tokenized(examples):
+        dataset = Dataset.from_list(examples)
+        return dataset.map(lambda batch: tokenize(batch, tokenizer, args.max_length), batched=True,
+                           remove_columns=dataset.column_names)
+
+    if args.wandb:
+        os.environ.setdefault('WANDB_PROJECT', 'AIAlbumGenerator')
+    callbacks = [EarlyStoppingCallback(early_stopping_patience=args.patience,
+                                       early_stopping_threshold=args.min_improvement)]
+    if not args.no_samples:
+        callbacks.append(SampleGenerationCallback(tokenizer, args.task))
 
     trainer = Trainer(
         model=model,
         args=training_arguments(args.model, args.task, str(output_dir), args),
         data_collator=CausalLMCollator(tokenizer, pad_to_multiple_of=8 if uses_lora(args.model) else None),
-        train_dataset=tokenized_dataset,
-        callbacks=[] if args.no_samples else [SampleGenerationCallback(tokenizer, args.task)],
+        train_dataset=tokenized(train_examples),
+        eval_dataset=tokenized(validation_examples),
+        callbacks=callbacks,
     )
 
     checkpoint = latest_checkpoint(output_dir)
@@ -269,7 +314,11 @@ def main():
 
     trainer.save_model()
     tokenizer.save_pretrained(output_dir)
-    print(f'Training completed! Model saved to {output_dir}')
+    state = trainer.state
+    stopped_early = state.global_step < state.max_steps
+    print(f"{'Stopped on a plateau' if stopped_early else 'Training completed'} at step {state.global_step} of "
+          f'{state.max_steps}. Best validation loss {state.best_metric:.4f} at {state.best_model_checkpoint}; '
+          f'that model is saved to {output_dir}')
 
 
 if __name__ == '__main__':

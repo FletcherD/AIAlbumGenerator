@@ -1,119 +1,88 @@
-# CLAUDE.md
+# AIAlbumGenerator
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Generates imaginary music albums and posts them to Twitter (https://x.com/postlyinterntnl):
 
-## Project Overview
+1. A fine-tuned language model writes an album description (artist, title, genre, year, tracklist).
+2. The description is rejected unless it parses, is English, and the artist is unknown or obscure on Discogs.
+3. Stable Diffusion 1.5 with a LoRA trained on Discogs covers renders the artwork.
+4. The image is trimmed and the album is tweeted.
 
-AIAlbumGenerator is a system that:
-1. Generates fictional album descriptions (artist, title, genre, year, tracklist) using a fine-tuned GPT-2 model
-2. Creates album artwork for these fictional albums using Stable Diffusion with LoRA fine-tuning
-3. Posts the generated albums to Twitter
+A second, experimental line of work trains models to write a review for a given album.
 
-## Project Architecture
+## Where it lives
 
-The system consists of several interconnected components:
+- Working copy: `mediacenter` (`media@192.168.1.120`), `/media/media/Storage/Media/discogs-gpt2`. RTX 3060 12 GB. All data and models are here and are git-ignored.
+- Git remote: `git@github.com:FletcherD/AIAlbumGenerator.git`, branch `main`. Code only.
+- Image dataset (outside the repo): `/media/media/Storage/Media/DiscogsImageDatasetRaw` (as scraped) and `/media/media/Storage/Media/DiscogsImageDataset` (512px padded squares + `metadata.csv`). These paths are hardcoded in `DiscogsDataset.py`, `postProcessDiscogsImages.py`, `trainLoRA.sh`; `generate.sh` hardcodes the repo path.
 
-### Data Collection
-- `scrapeDiscogsData.py` and `scrapeDiscogsImages.py` - Scrape album data from Discogs
-- `discogsApi.py` - Interface with Discogs API to validate generated albums and check artist popularity
-- `postProcessDiscogsImages.py` - Process scraped album artwork
-- `cleanImages.py` - Clean and standardize album artwork
+## Environment
 
-### Dataset Creation
-- `CreateDataset.py` - Creates training datasets for both text generation and image generation
-- `createAlbumDescriptionDataset.py` - Prepares album metadata for GPT-2 fine-tuning
-- `createTextToImageDataset.py` - Prepares text-image pairs for Stable Diffusion LoRA fine-tuning
-- `DiscogsDataset.py` - Dataset utilities for the Discogs album data
+`uv` project (`pyproject.toml`, `uv.lock`, Python 3.13). Run scripts with `uv run python <script>`. `requirements.txt` is an older pip list, not the source of truth.
 
-### Model Training
-- `trainGPT2.py` - Fine-tune GPT-2 to generate album descriptions
-- `trainLoRA.sh` - Fine-tune Stable Diffusion using LoRA for album artwork generation
-- `CLIPLikeModel.py` - Implementation of a CLIP-like model for image-text alignment
-- `testLoRA.py` - Test the fine-tuned LoRA model
+Secrets are read from `.env` (git-ignored) via `python-dotenv`: `DISCOGS_TOKEN`, `TWITTER_API_KEY`, `TWITTER_API_SECRET`, `TWITTER_ACCESS_TOKEN`, `TWITTER_ACCESS_TOKEN_SECRET`, `TWITTER_BEARER_TOKEN`, `HF_TOKEN`, `OPENAI_API_KEY`.
 
-### Generation Pipeline
-- `generate.py` - Main script that orchestrates the complete generation process
-- `inferAlbumDescription.py` - Generate album descriptions using fine-tuned GPT-2
-- `inferAlbumArtwork.py` - Generate album artwork using fine-tuned Stable Diffusion
-- `ClipGuidedStableDiffusion.py` and `CLIPLikeGuidedDiffusion.py` - Custom implementations for guided diffusion
-- `trimImage.sh` - Post-process generated images
-- `twitterApi.py` - Post generated albums to Twitter
+## Text formats
 
-## Commands
+Album description, one JSONL record per album in `albumDescriptionDataset.jsonl`:
 
-### Environment Setup
-```bash
-# Create and activate virtual environment
-python -m venv .venv
-source .venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
+```
+{"text": "### Artist: Gary Numan\nTitle: Telekon\nGenre: Electronic, Synth-pop, New Wave\nYear: 1980\n\tA1: This Wreckage\n\tA2: ...\n"}
 ```
 
-### Data Collection and Preprocessing
-```bash
-# Scrape album data from Discogs
-python scrapeDiscogsData.py
+Review record in `albumReviewDataset*.jsonl`: `{"input": "Artist: ...\nTitle: ...\nGenre: ...\nYear: ...", "output": "<review text>"}`. `train.py` wraps these as `<|album|>...<|review|>...`.
 
-# Scrape album artwork from Discogs
-python scrapeDiscogsImages.py
+Image prompt (used for LoRA training captions and at inference): `{genre} album by {artist} titled '{title}' from {year}, tracks include {first 3 tracks}`.
 
-# Clean and process images
-python cleanImages.py
-python postProcessDiscogsImages.py
-```
+## Components
 
-### Dataset Creation
-```bash
-# Create dataset for GPT-2 fine-tuning
-python createAlbumDescriptionDataset.py
+Scraping (Discogs API, rate-limited, needs `DISCOGS_TOKEN`):
+- `discogsApi.py` - API wrapper with rate limiting: `getReleaseInfo`, `getArtistPopularity` (sum of "have" counts), `searchReleaseByArtistAndTitle`.
+- `DiscogsDataset.py` - SQLite access to `DiscogsDataset.db`, table `releases(id, jsonData)` holding the raw release JSON. Also defines the image directory paths.
+- `scrapeDiscogsData.py` - adds 1000 random releases per run.
+- `scrapeDiscogsImages.py` - downloads cover images into the raw image dir.
+- `findReviewedAlbumsInDiscogs.py`, `findMardAlbumsInDiscogs.py` - look up albums from the review sources on Discogs and add missing ones to the DB.
 
-# Create dataset for Stable Diffusion LoRA fine-tuning
-python CreateDataset.py
-```
+Dataset building:
+- `createAlbumDescriptionDataset.py` - DB + `reviews.csv` (Pitchfork) -> `albumDescriptionDataset.jsonl`, `albumReviewDataset.jsonl`.
+- `createAlbumDescriptionDatasetFromMard.py` - same outputs from the MARD Amazon review set (`mard/`, helpers in `mard_lookup.py`, `test_mard_script.py`). Writes the same output filenames as the script above.
+- `createTextToImageDataset.py` - writes `metadata.csv` (`file_name,text`) into the image dataset dir.
+- `postProcessDiscogsImages.py` - raw images -> 512px white-padded squares. `cleanImages.py <dir>` - removes unreadable images.
+- `analyzeDatasetTokenLengths.py` - token length stats for choosing `--max-length`.
 
-### Training Models
-```bash
-# Fine-tune GPT-2 for album descriptions
-python trainGPT2.py
+Training:
+- `train.py --model <key> --task descriptions|reviews [--dataset f] [--epochs 3] [--max-length 512] [--save-steps 500] [--output-dir d] [--wandb] [--no-samples]`. Model keys: `gpt2`, `gpt2-medium`, `gpt2-large`, `gpt2-xl` (full fine-tune); `mistral-7b[-instruct]`, `qwen2.5-{1.5b,3b,7b}[-instruct]`, `qwen3-{1.7b,4b}` (LoRA via PEFT, 4-bit quantized for 4B and up). Default output dir is `./<model>_<task>_finetuned`; resumes from the latest checkpoint in it.
+- `trainLoRA.sh` - SD 1.5 LoRA using `diffusers/examples/text_to_image/train_text_to_image_lora.py` (a local clone of huggingface/diffusers, git-ignored).
 
-# Fine-tune Stable Diffusion with LoRA for album artwork
-bash trainLoRA.sh
-```
+Inference and posting:
+- `generate.py` - the full pipeline; `generate.sh` runs it and tees to `logs/generation_<timestamp>.txt`. Nothing schedules it at present.
+- `inferAlbumDescription.py` - loads a quantized PEFT adapter (`modelPath` at top of file) and samples descriptions.
+- `inferAlbumArtwork.py` - loads the LoRA from a checkpoint dir inside `album-cover-lora/`.
+- `inferAlbumReview.py --model_path <dir> [--album_description s] [--interactive]` - GPT-2 review generation.
+- `trimImage.sh` - ImageMagick trim of borders. `twitterApi.py` - `createTweet(text, mediaPath)`.
+- `testLoRA.py` - one-off LoRA sample.
 
-### Generation and Posting
-```bash
-# Generate an album and post to Twitter
-python generate.py
+## Data and models on disk (git-ignored)
 
-# Alternative using the shell script
-bash generate.sh
-```
+- `DiscogsDataset.db` - 431,603 releases. `releases.txt` - 2023 plain-text dataset.
+- `albumDescriptionDataset.jsonl` (320k), `albumReviewDataset.jsonl` (379k), `albumReviewDataset_amazon.jsonl` (102k), `albumTextToImageDataset.csv`.
+- Review sources: `reviews.csv` (Pitchfork), `music_album_reviews.csv`, `mard/`.
+- Description models: `finetuned/` (GPT-2, 2023, the model `generate.py` points at), `gpt2-descriptions-finetuned/`, `gpt2-descriptions-finetuned-old/`, `checkpoint-52500/` (GPT-2), `mistral-descriptions-finetune-old/` (Mistral-7B LoRA), `qwen2.5_1.5b_descriptions_finetuned/`, `qwen3_1.7b_descriptions_finetuned/`, `llama2-7b-finetune-brev/`.
+- Review models: `gpt2-review-finetuned/`, `gpt2-review-finetuned-pitchfork/`, `gpt2-review-finetuned-amazon/`, `qwen2.5_3b_reviews_finetuned/`, `qwen3_4b_reviews_finetuned/`.
+- Artwork LoRA: `album-cover-lora/checkpoint-5400`, `checkpoint-15000/`. The LoRA itself is `pytorch_lora_weights.safetensors`; the rest of each checkpoint is resume state.
+- Each run keeps its final model (where one was saved) and its last checkpoint only.
+- `generated_images/`, `logs/`, `wandb/` - outputs of past runs.
+- `archive/` - leftovers from older copies of the project (pre-2025 git history as a bundle, CLIP-like experiment weights, old patches). Not used by any code.
 
-### Testing and Debugging
-```bash
-# Test album description generation
-python inferAlbumDescription.py --temperature 1.0
+## Pitfalls
 
-# Test album artwork generation
-python inferAlbumArtwork.py
+- `generate.py` and `inferAlbumDescription.py` are out of step: `generate.py` builds a `transformers` pipeline from `./finetuned/` and passes it to `inferAlbumDescription()`, which now expects a raw model with `.generate()`. Reconcile them before running the pipeline.
+- `inferAlbumArtwork.getLatestCheckpoint()` takes `os.listdir(...)[-1]`, which is unordered; it is only reliable while `album-cover-lora/` holds a single checkpoint.
+- `inferAlbumReview.py` defaults to `./gpt2-review-finetuned`, which has no top-level model, only `checkpoint-3000`. `testLoRA.py` points at a checkpoint that no longer exists.
+- GPT-2 description models reproduce real artists and "Various" compilations; the Discogs popularity check in `generate.py` (reject above 1000) and a sampling temperature of 1.3 are the mitigations.
+- The pre-2025 git history contained hardcoded API credentials. Never push `archive/local-copy/old-history-2023-2025.bundle` anywhere.
 
-# Test LoRA model
-python testLoRA.py
-```
+## References
 
-## Environment Variables
-
-The project requires several environment variables to be set in a `.env` file:
-- `DISCOGS_TOKEN` - Discogs API token
-- `TWITTER_API_KEY` - Twitter API key
-- `TWITTER_API_SECRET` - Twitter API secret
-- `TWITTER_ACCESS_TOKEN` - Twitter access token
-- `TWITTER_ACCESS_TOKEN_SECRET` - Twitter access token secret
-- `TWITTER_BEARER_TOKEN` - Twitter bearer token
-
-## File Structure
-- `finetuned/` - Directory containing fine-tuned GPT-2 model
-- `album-cover-lora/` - Directory containing fine-tuned LoRA models
-- `generated_images/` - Directory where generated album artwork is saved
+- `blogpost.txt` - narrative write-up of the approach and what was learned.
+- LoRA training script docs: `diffusers/examples/text_to_image/README.md`.
+- MARD dataset description: `mard/README.txt`.

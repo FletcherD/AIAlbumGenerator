@@ -56,7 +56,7 @@ def main():
                 try:
                     if 'genres' not in release or release['year'] == 0:
                         raise KeyError('genres or year')
-                    text = release_image_prompt(release)
+                    text = release_image_prompt(release, none_without_styles=False)
                     keys = album_keys(release)
                 except (KeyError, TypeError):
                     stats['no usable release data'] += 1

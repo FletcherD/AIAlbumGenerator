@@ -33,15 +33,15 @@ def artist_str(release):
     return r
 
 
-def genre_str(release):
-    genres = []
-    if 'genres' in release:
-        genres += release['genres']
-    if 'styles' in release:
-        genres += release['styles']
-    else:
-        # A release without styles gets "None" even if it has genres. The existing
-        # datasets and models were built with this, so it is kept.
+def genre_str(release, none_without_styles=True):
+    """Genres then styles, comma separated.
+
+    The description datasets, their models and the SD 1.5 LoRA were built with a quirk: a release
+    without styles gets "None" even if it has genres. none_without_styles=False drops the quirk,
+    which the Z-Image cover captions do.
+    """
+    genres = release.get('genres', []) + release.get('styles', [])
+    if not genres or (none_without_styles and 'styles' not in release):
         genres = ['None']
     return ', '.join(GENRE_SUBSTITUTIONS.get(g, g) for g in genres)
 
@@ -61,8 +61,8 @@ def image_prompt(artist, title, genre, year, track_titles):
                                first_tracks=', '.join(track_titles[:3]))
 
 
-def release_image_prompt(release):
-    return image_prompt(artist_str(release), release['title'], genre_str(release), release['year'],
+def release_image_prompt(release, none_without_styles=True):
+    return image_prompt(artist_str(release), release['title'], genre_str(release, none_without_styles), release['year'],
                         [track['title'] for track in release['tracklist']])
 
 

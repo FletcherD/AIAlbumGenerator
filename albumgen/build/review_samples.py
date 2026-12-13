@@ -34,6 +34,7 @@ hi-hats hihat sub bassy soundscape soundscapes sonic sonically crescendo dynamic
 dreamy heavy catchy haunting ethereal
 """.split())
 WORD = re.compile(r"[a-z][a-z'-]+")
+LINK_OR_MARKUP = re.compile(r'https?://|www\.|\[/?(b|i|u|url|quote|img|spoiler)\b|<[a-z/]')
 
 
 def music_word_count(review):
@@ -86,6 +87,8 @@ def main():
                     dropped[f'under {args.min_words} words'] += 1
                 elif args.max_words and words > args.max_words:
                     dropped[f'over {args.max_words} words'] += 1
+                elif LINK_OR_MARKUP.search(review):
+                    dropped['with a link or markup'] += 1
                 elif music_word_count(review) < args.min_music_words:
                     dropped[f'fewer than {args.min_music_words} words about the sound'] += 1
                 else:
@@ -100,7 +103,10 @@ def main():
 
     reviews_by_album = collections.defaultdict(list)
     for album_text, review in candidates:
-        reviews_by_album[album_text].append(review)
+        if review in reviews_by_album[album_text]:
+            dropped['repeated for the same album'] += 1
+        else:
+            reviews_by_album[album_text].append(review)
 
     rng = random.Random(args.seed)
     samples = []

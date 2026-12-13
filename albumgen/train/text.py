@@ -266,6 +266,8 @@ def main():
     parser.add_argument('--epochs', type=int, default=3, help='Number of training epochs')
     parser.add_argument('--max-steps', type=int, default=-1, help='Stop after this many steps; -1 trains for --epochs')
     parser.add_argument('--max-length', type=int, default=512, help='Maximum sequence length in tokens')
+    parser.add_argument('--drop-long', action='store_true',
+                        help='Leave out examples that do not fit --max-length instead of cutting them off')
     parser.add_argument('--save-steps', type=int, default=500, help='Steps between checkpoint saves')
     parser.add_argument('--output-dir', help='Output directory (default: <model>_<task>_finetuned in the repo)')
     parser.add_argument('--batch-size', type=int,
@@ -298,8 +300,14 @@ def main():
 
     def tokenized(examples):
         dataset = Dataset.from_list(examples)
-        return dataset.map(lambda batch: tokenize(batch, tokenizer, args.max_length), batched=True,
-                           remove_columns=dataset.column_names)
+        dataset = dataset.map(lambda batch: tokenize(batch, tokenizer, args.max_length), batched=True,
+                              remove_columns=dataset.column_names)
+        if args.drop_long:
+            # A cut-off example has lost its end-of-text token
+            kept = dataset.filter(lambda example: len(example['input_ids']) < args.max_length)
+            print(f'Left out {len(dataset) - len(kept)} of {len(dataset)} examples longer than {args.max_length} tokens')
+            dataset = kept
+        return dataset
 
     if args.wandb:
         os.environ.setdefault('WANDB_PROJECT', 'AIAlbumGenerator')

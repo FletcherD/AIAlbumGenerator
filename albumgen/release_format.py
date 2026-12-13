@@ -53,10 +53,10 @@ def genre_str(release, none_without_styles=True):
     return ', '.join(GENRE_SUBSTITUTIONS.get(g, g) for g in genres)
 
 
-def description_str(release):
+def description_str(release, none_without_styles=True):
     r = 'Artist: {}\n'.format(artist_str(release))
     r += 'Title: {}\n'.format(release['title'])
-    r += 'Genre: {}\n'.format(genre_str(release))
+    r += 'Genre: {}\n'.format(genre_str(release, none_without_styles))
     r += 'Year: {}\n'.format(release['year'])
     for track in release['tracklist']:
         r += '\t{position}: {title}\n'.format(**track)

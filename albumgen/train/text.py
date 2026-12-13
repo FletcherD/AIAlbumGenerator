@@ -50,7 +50,7 @@ LORA_TARGET_MODULES = ['q_proj', 'v_proj', 'k_proj', 'o_proj', 'gate_proj', 'up_
 DEFAULT_DATASETS = {'descriptions': config.DESCRIPTION_DATASET, 'reviews': config.REVIEW_TRAINING_DATASET}
 
 SAMPLE_PROMPTS = {
-    'descriptions': 'Artist:',
+    'descriptions': '',
     'reviews': review_prompt(cover_caption('The Jellied Devils', 'What Ever You Want', 'Rock, Garage Rock, Punk', 2012)),
 }
 
@@ -68,7 +68,7 @@ class SampleGenerationCallback(TrainerCallback):
 
     def __init__(self, tokenizer, task, max_new_tokens=256):
         self.tokenizer = tokenizer
-        self.prompt = SAMPLE_PROMPTS[task]
+        self.prompt = (tokenizer.eos_token if task == 'descriptions' else '') + SAMPLE_PROMPTS[task]
         self.max_new_tokens = max_new_tokens
 
     def on_save(self, args, state, control, model=None, **kwargs):
@@ -86,7 +86,7 @@ class SampleGenerationCallback(TrainerCallback):
             )
         model.train()
 
-        generated = self.tokenizer.decode(output[0], skip_special_tokens=False).split(self.tokenizer.eos_token)[0]
+        generated = self.tokenizer.decode(output[0], skip_special_tokens=True)
         print(f"\n{'=' * 60}\nGENERATED SAMPLE AT STEP {state.global_step}\n{'=' * 60}\n{generated}\n{'=' * 60}\n", flush=True)
         if wandb.run is not None:
             wandb.log({'step': state.global_step, 'sample_prompt': self.prompt, 'sample_generated': generated})
@@ -126,7 +126,8 @@ def load_examples(dataset_path, task, eos_token):
             item = json.loads(line)
             if task == 'descriptions':
                 if item['text'].strip():
-                    examples.append({'prompt': '', 'text': item['text'] + eos_token})
+                    # generate_description starts a description after an EOS token, so training does too
+                    examples.append({'prompt': '', 'text': eos_token + item['text'] + eos_token})
             else:
                 prompt = review_prompt(item['caption'])
                 examples.append({'prompt': prompt, 'text': f"{prompt} {item['review']}{eos_token}"})

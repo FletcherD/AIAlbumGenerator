@@ -4,6 +4,7 @@ Every unique English-language album becomes a line of the description dataset. A
 also appear in the chosen review source become one line per review in the review dataset.
 """
 import argparse
+import functools
 import itertools
 import json
 import os
@@ -63,14 +64,14 @@ def mard_reviews():
 REVIEW_SOURCES = {'pitchfork': pitchfork_reviews, 'mard': mard_reviews}
 
 
-def describe_release(id_and_release):
+def describe_release(id_and_release, none_without_styles=False):
     """Worker: (id, release) -> (id, artist, title, description, is_english, album keys), or (id, error string).
 
     Language detection is what takes the time, so it runs here in the worker processes.
     """
     release_id, release = id_and_release
     try:
-        description = description_str(release)
+        description = description_str(release, none_without_styles)
         try:
             is_english = langdetect.detect(description) == 'en'
         except LangDetectException:
@@ -81,7 +82,7 @@ def describe_release(id_and_release):
         return release_id, f'{type(e).__name__}: {e}'
 
 
-def build(reviews, description_output, review_output, limit=None, processes=None):
+def build(reviews, description_output, review_output, limit=None, processes=None, none_without_styles=False):
     seen_albums = set()
     stats = {'albums': 0, 'duplicates': 0, 'not English': 0, 'malformed': 0, 'albums with reviews': 0, 'reviews': 0}
     total = discogs_db.count_releases() if limit is None else limit
@@ -89,7 +90,7 @@ def build(reviews, description_output, review_output, limit=None, processes=None
 
     with open(description_output, 'w') as description_file, open(review_output, 'w') as review_file, \
             Pool(processes) as pool:
-        for release_id, *result in tqdm(pool.imap(describe_release, releases, chunksize=256), total=total,
+        for release_id, *result in tqdm(pool.imap(functools.partial(describe_release, none_without_styles=none_without_styles), releases, chunksize=256), total=total,
                                         desc='Processing releases'):
             if len(result) == 1:
                 tqdm.write(f'Skipping release {release_id}: {result[0]}')
@@ -126,12 +127,14 @@ def main():
     parser.add_argument('--description-output', default=config.DESCRIPTION_DATASET, help='Description dataset to write')
     parser.add_argument('--review-output', default=config.REVIEW_DATASET, help='Review dataset to write')
     parser.add_argument('--limit', type=int, help='Only read this many releases (for a quick trial run)')
+    parser.add_argument('--legacy-none-genre', action='store_true',
+                        help='Write "Genre: None" for a release without styles even if it has genres, as the datasets of the 2023-2025 models did')
     parser.add_argument('--processes', type=int, default=os.cpu_count(), help='Number of worker processes')
     args = parser.parse_args()
 
     reviews = REVIEW_SOURCES[args.reviews]()
     print(f'{len(reviews)} reviewed albums in {args.reviews}')
-    build(reviews, args.description_output, args.review_output, args.limit, args.processes)
+    build(reviews, args.description_output, args.review_output, args.limit, args.processes, args.legacy_none_genre)
 
 
 if __name__ == '__main__':
